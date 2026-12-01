@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderSurface } from 'claude-code'
+import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderInput, RenderSurface } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, withRecord } from './clock'
 import type { Formula } from './latex'
@@ -10,8 +10,8 @@ import type { ClipboardBackend, HelperCommand } from './clipboard'
 import { artColors, clipboardCommand, drawsImages, imageCommand } from './clipboard'
 import { FIGURE_HINT } from './figure'
 import { drawDiagrams } from './mermaid'
-import type { Avatar, CopyButton, DrawPaste, Fold, Hues, TerminalEnv } from './render'
-import { MARK, agentName, markPress, rememberPress, bashEdits, lineCount, drawMath, drawsHyperlinks, editNotes, fileLinkRoot, fileRoot, hasShellOutput, instanceKey, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, toolPathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderExpandedCall, renderFailure, renderReply, renderShellResult, renderToolGroup, renderToolRow, renderTurnDuration, renderUserPrompt, replyRoom, replyStyleFor, takesClickableMarks, takesEditorLinks, takesHttpLinks, takesMonoText, withoutBashEdits } from './render'
+import type { CallWatch, CopyButton, DrawPaste, Drawn, Fold, Hues, Script, TerminalEnv, Avatar } from './render'
+import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropRunning, scriptChip, lineCount, drawMath, drawsHyperlinks, editNotes, fileRoot, hasShellOutput, instanceKey, isPlan, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, planBlock, drawsOwnFill, planRoom, toolPathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderExpandedCall, renderFailure, renderPlan, renderPlanHead, renderReply, renderShellResult, renderToolGroup, renderToolText, renderToolRow, renderTurnDuration, swapTurnLine, renderUserPrompt, promptSource, replyRoom, replyStyleFor, scriptLines, takesClickableMarks, takesEditorLinks, takesHttpLinks, takesMonoText, watchCalls, withoutBashEdits, agentName, markPress, rememberPress } from './render'
 import type { SetupStep } from './help'
 import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import type { PictureDraw, Pasted, SentPictures } from './paste'
@@ -21,7 +21,7 @@ import { desktopLook } from './desktop'
 import { textRows } from './layout'
 import type { Style } from './theme'
 import { RANDOM_THEMES, pickTheme, resolveStyle } from './theme'
-import { DEFAULT_COLUMNS, MIN_COLUMNS } from './layout'
+import { DEFAULT_COLUMNS, DESKTOP_ROOM, MIN_COLUMNS } from './layout'
 import type { Terminal } from './rtl'
 import { ROW_MARK_TEXT, TERMINALS, hasRtl, opensLatin } from './rtl'
 
@@ -64,8 +64,6 @@ const applyRtl = async ($: EngineInterface, style: Style): Promise<Terminal | nu
 
 const expandedCalls = new Set<string>()
 const readOnlyCalls = new Set<string>()
-
-const DESKTOP_ROOM = 0.84
 
 const columnsOf = (viewport: { columns?: number } | undefined, style: Pick<Style, 'monoFace'>) => {
   const reported = viewport?.columns ?? DEFAULT_COLUMNS
@@ -143,18 +141,17 @@ const keepBlinking = async ($: EngineInterface, blinker: Blinker) => {
 
 const WRITE_TRIES = 20
 const WRITE_RETRY_MS = 50
+const WRITE_RETRY_MAX_MS = 1000
 
-const persist = async ($: EngineInterface, write: () => Promise<unknown>): Promise<void> => {
-  for (let tries = WRITE_TRIES; ; tries--) {
-    try {
-      await write()
-      return
-    } catch (error) {
-      if (tries <= 1) throw error
-    }
-    await $.clock.sleep(WRITE_RETRY_MS)
-  }
-}
+const persist = ($: EngineInterface, write: () => Promise<unknown>): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const attempt = (tries: number, wait: number) =>
+      void write().then(() => resolve(), error => {
+        if (tries <= 1) reject(error)
+        else $.clock.after(wait, () => attempt(tries - 1, Math.min(wait * 2, WRITE_RETRY_MAX_MS)))
+      })
+    attempt(WRITE_TRIES, WRITE_RETRY_MS)
+  })
 
 const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
   const ref = { plugin: 'prismantis', key: 'drawn', id } as const
@@ -425,8 +422,14 @@ const forgetMisses = (checks: PathChecks, call: Record<string, unknown>) => {
   else for (let at = path; at.includes('/'); at = at.slice(0, at.lastIndexOf('/'))) checks.asked.delete(at)
 }
 
+const statTarget = (path: string, isWsl: boolean): string => {
+  const drive = isWsl ? /^([a-z]):\/(.*)$/i.exec(path) : null
+  return drive ? `/mnt/${drive[1]!.toLowerCase()}/${drive[2]}` : path
+}
+
 const statPaths = async ($: EngineInterface, paths: string[]): Promise<void> => {
-  const kinds = await Promise.all(paths.map(path => $.fs.stat(path).then(stat => stat.kind, () => 'other')))
+  const isWsl = (await $.env.get('WSL_DISTRO_NAME')) !== undefined
+  const kinds = await Promise.all(paths.map(path => $.fs.stat(statTarget(path, isWsl)).then(stat => stat.kind, () => 'other')))
   const hits = paths.flatMap((path, i) => (kinds[i] === 'dir' ? [path, `${path}/`] : kinds[i] === 'file' ? [path] : []))
   if (hits.length) await persist($, () => update($, foundPaths, list => [...list, ...hits].slice(-MAX_FOUND)))
 }
@@ -458,6 +461,24 @@ const withFound = async ($: EngineInterface, checks: PathChecks, style: Style, p
     checks.found = new Set(list)
   }
   return { ...style, found: checks.found }
+}
+
+type Runs = { watch: CallWatch; blinker: Blinker; checks: PathChecks; style: Style }
+
+const watchRuns = ($: EngineInterface, runs: Runs, calls: Parameters<typeof watchCalls>[1]) => {
+  const { moved, finished } = watchCalls(runs.watch, calls)
+  for (const call of finished) forgetMisses(runs.checks, call)
+  if (moved || finished.length > 0) located.delete(runs.style)
+  if (!moved || runs.style.runningDot !== 'blink') return
+  runs.blinker.tools = runs.watch.running.size
+  $.clock.after(0, () => void keepBlinking($, runs.blinker).catch(() => undefined))
+}
+
+const settleRuns = async ($: EngineInterface, runs: Runs) => {
+  dropRunning(runs.watch)
+  if (runs.style.runningDot !== 'blink' || runs.blinker.tools === 0) return
+  runs.blinker.tools = 0
+  await keepBlinking($, runs.blinker)
 }
 
 const fileCard = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, output: unknown, id: string, style: Style, probes: Probes, drawn: () => Style, columns?: number): Promise<RenderElement | undefined> => {
@@ -526,17 +547,20 @@ const copyNow = async ($: EngineInterface, style: Style, content: string, surfac
   return failure ? `Copied as plain text (${failure})` : 'Copied'
 }
 
-const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, math: Map<number, Typeset> = new Map(), pictures: Map<number, Picture> = new Map(), reply?: string, open?: string[], notes?: { id: string; press: boolean }): RenderElement[] => {
-  const { Button } = el
-  const copy = (text: string | (() => string), key: string, label = '⧉ copy', rich?: (() => string) | 'png', hues?: () => Hues) => {
-    const copied = (surface: RenderSurface) => lastCopy(() => copyNow($, style, typeof text === 'function' ? text() : text, surface, rich, hues?.()))
-    const onPress = async (press: { surface: RenderSurface }) => {
-      const said = await copied(press.surface).catch(() => 'Copy failed')
-      if (said) $.ui.toast(said)
-    }
-    return style.copyButtons && offers(style, rich) ? rememberPress(<Button key={key} {...(style.copyButtonStyle === 'dim' ? { plain: true as const, dimColor: true } : { variant: 'primary' as const })} label={label} onPress={onPress} />, onPress) : null
+const copyButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style) => (text: string | (() => string), key: string, label = '⧉ copy', rich?: (() => string) | 'png', hues?: () => Hues) => {
+  const copied = (surface: RenderSurface) => lastCopy(() => copyNow($, style, typeof text === 'function' ? text() : text, surface, rich, hues?.()))
+  if (!style.copyButtons || !offers(style, rich)) return null
+  const onPress = async (press: { surface: RenderSurface }) => {
+    const said = await copied(press.surface).catch(() => 'Copy failed')
+    if (said) $.ui.toast(said)
   }
-  const drawn = drawDiagrams(el, style, blocks, columns - markerRoom(style))
+  const look = style.copyButtonStyle === 'dim' && !drawsOwnFill(style) ? { plain: true as const, dimColor: true } : { variant: 'primary' as const }
+  return rememberPress(<el.Button key={key} {...look} label={label} onPress={onPress} />, onPress)
+}
+
+const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, math: Map<number, Typeset> = new Map(), pictures: Map<number, Picture> = new Map(), reply?: string, open?: string[], notes?: { id: string; press: boolean }, planMath?: Map<number, Typeset>): RenderElement[] => {
+  const copy = copyButton($, el, style)
+  const drawn = drawPlans($, el, style, blocks, columns, drawDiagrams(el, style, blocks, columns - markerRoom(style)), open, planMath)
   const Image = 'Image' in el ? el.Image : null
   if (Image) {
     for (const [i, formula] of math) {
@@ -544,7 +568,7 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
       if (picked) drawn.set(i, { element: <Image key={`b${i}`} source={{ png: picked.picture.png }} columns={picked.fit.columns} rows={picked.fit.rows} alt={formula.tex} /> })
     }
     for (const [i, picture] of pictures) {
-      const fit = fitImage(picture, columns)
+      const fit = fitImage(picture, columns, style.imageRows)
       drawn.set(i, { element: <Image key={`b${i}`} source={{ png: picture.png }} columns={fit.columns} rows={fit.rows} alt={picture.alt} /> })
     }
   }
@@ -555,10 +579,44 @@ const drawMarkdown = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['
   return [...elements, style.copyButtonStyle === 'hover' ? replyMarker(el, style, button, notes?.id) : <el.Box key="reply" alignSelf="flex-end">{button}</el.Box>]
 }
 
-const replyMarker = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, button: RenderElement, id?: string) => {
-  const scope = `copy:${id === undefined ? '' : instanceKey(id)}:reply`
+const SCRIPT_SAMPLE: Script = { id: 'setup', code: "const files = await $`git ls-files src`.lines()\nconst tests = files.filter(f => f.endsWith('.test.ts'))\nreturn { files: files.length, tests: tests.length }", status: 'done' }
+
+const scriptCard = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, script: Script, open: string[], columns: number, press: boolean): RenderElement | null => {
+  const lines = scriptLines(script.code)
+  if (!lines) return null
+  const fold = style.scriptStyle === 'chip'
+    ? folder($, el, open, press)(`${script.id}:chip`, lines.length, 'chip', { label: chipLabel(lines, columns - 2), face: folded => scriptChip(el, style, lines, folded, columns - 2) })
+    : lines.length > SCRIPT_SHOW ? folder($, el, open, false, style.folds === 'open')(`${script.id}:script`, lines.length - SCRIPT_SHOW, 'fold') : null
+  const copy = copyButton($, el, style)(script.code, 'copy')
+  return drawScript(el, style, { lines, copy, fold, status: script.status, columns }, `script:${script.id}`)
+}
+
+const withScript = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, viewport: { columns?: number } | undefined, style: Style, script: Script, row: RenderElement, press: boolean): Promise<RenderElement> => {
+  const open = await read($, unfolded)
   return (
-    <el.Box key="reply" position="absolute" bottom={0} right={-MARK} hover={{ scope }}>
+    <el.Box flexDirection="column">
+      {scriptCard($, el, style, script, open, columnsOf(viewport, style), press)}
+      {row}
+    </el.Box>
+  )
+}
+
+const scriptRow = async ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, viewport: { columns?: number } | undefined, style: Style, props: Parameters<typeof ownScript>[0], press: boolean, row: () => Promise<RenderElement>): Promise<RenderElement> => {
+  const own = ownScript(props)
+  return own ? withScript($, el, viewport, style, own, await row(), press) : row()
+}
+
+const ownScript = (props: { tool_use_id: string; input: unknown; isRunning: boolean; isErrored: boolean; isInterrupted: boolean }): Script | undefined => {
+  const code = props.input !== null && typeof props.input === 'object' ? (props.input as { code?: unknown }).code : undefined
+  if (typeof code !== 'string' || !code.trim()) return undefined
+  return { id: props.tool_use_id, code, status: props.isErrored || props.isInterrupted ? 'failed' : props.isRunning ? 'running' : 'done' }
+}
+
+const replyMarker = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, button: RenderElement, id?: string, name = 'reply') => {
+  const scope = `copy:${id === undefined ? '' : instanceKey(id)}:${name}`
+  const place = name === 'reply' ? { position: 'absolute' as const, bottom: 0, right: -MARK } : { alignSelf: 'flex-end' as const }
+  return (
+    <el.Box key={name} {...place} hover={{ scope }}>
       {markPress(button) ? (
         <el.Button key={`${scope}:mark`} plain dimColor label="⧉ " onPress={markPress(button)!} />
       ) : (
@@ -567,6 +625,13 @@ const replyMarker = (el: ReturnType<EngineInterface['ui']['resolve']>, style: St
       {style.copyPopup || !markPress(button) ? <el.Box position="absolute" top={0} right={0} display="none" hover={{ scope, display: 'flex' }}>{button}</el.Box> : null}
     </el.Box>
   )
+}
+
+const withPromptCopy = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, typed: string, id: string, prompt: RenderElement): RenderElement => {
+  const button = style.promptCopyButtons ? copyButton($, el, style)(promptSource(typed), 'copyprompt') : null
+  if (!button) return prompt
+  const placed = style.copyButtonStyle === 'hover' ? replyMarker(el, style, button, id, 'prompt') : <el.Box key="prompt" alignSelf="flex-end">{button}</el.Box>
+  return <el.Box flexDirection="column">{prompt}{placed}</el.Box>
 }
 
 const THEME_ARGS = [...PRESET_NAMES, 'random']
@@ -776,6 +841,23 @@ const diffSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Sty
   <el.Box key={`${id}d`} flexDirection="column">{renderDiffCard(el, style, SETUP_EDIT, () => null, id, columns)}</el.Box>,
 ]
 
+const SETUP_SHELL_EDITS = {
+  files: [
+    { filePath: 'src/config.ts', hunks: [{ oldStart: 12, oldLines: 4, newStart: 12, newLines: 4, lines: [' export const config = {', '-  retries: 3,', '+  retries: 5,', '   verbose: false,'] }] },
+    { filePath: 'src/client.ts', hunks: [{ oldStart: 40, oldLines: 2, newStart: 40, newLines: 2, lines: ['-  const retries = 3', '+  const retries = config.retries'] }] },
+  ],
+  moreFiles: 1,
+  changedFiles: ['src/config.ts', 'src/client.ts', 'tests/config.test.ts'],
+}
+
+const shellEditsSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, id: string, columns: number): RenderElement[] => {
+  const edits = bashEdits({ bashEditDiff: SETUP_SHELL_EDITS })
+  return [
+    <el.Box key={`${id}r`}>{renderToolRow(el, style, { tool: 'Bash', input: { command: 'git merge --ff-only origin/main' }, isRunning: false, isErrored: false, isInterrupted: false }, columns)}</el.Box>,
+    ...(edits ? [<el.Box key={`${id}d`} flexDirection="column">{renderBashEdits(el, style, edits, () => null, id, false, [], columns)}</el.Box>] : []),
+  ]
+}
+
 type SetupView = { el: ReturnType<EngineInterface['ui']['resolve']>; base: Style; options: PluginOptions; at: number; step: SetupStep; current: string; columns: number; rows: number; pick: (value: string) => void; go: (to: number) => void }
 
 const shownRows = (text: string, columns: number) => textRows(text.replace(/`/g, ''), columns)
@@ -822,10 +904,12 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
     toolStyle: (style, _, id) => [md({ ...style, narration: style.toolStyle === 'tree-bold' }, 'Reading the config.', `${id}s`), <el.Box key={id}>{renderToolRow(el, style, { tool: 'Read', input: { file_path: 'src/config.ts' }, isRunning: false, isErrored: false, isInterrupted: false }, columns)}</el.Box>],
     toolOutput: (style, value, id) => toolOutputSample(el, style, value, id, columns),
     diffStyle: (style, _, id) => diffSample(el, style, id, columns),
+    shellEdits: (style, _, id) => shellEditsSample(el, style, id, columns),
     copyButtonStyle: (style, value, id) => copySample(el, style, value, id, columns),
     clock: (style, value, id) => clockSample(el, style, value, id, columns),
     replyStyle: (style, _, id) => replySample($, el, style, id, columns),
     bubbleLabels: (style, _, id) => [...promptSample(el, style, style.promptStyle, `${id}p`, columns), ...replySample($, el, style, id, columns)],
+    scriptStyle: (style, _, id) => [<el.Box key={id}>{scriptCard($, el, style, SCRIPT_SAMPLE, [], columns, false)}</el.Box>],
   }
   const sample = (style: Style, value: string, id: string): RenderElement[] => samples[key]?.(style, value, id) ?? []
   const picks = found.parts.options.map(({ value, text }, i) => {
@@ -837,17 +921,34 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
 
 const HINT_EVERY = 10
 
-const hintsFor = (style: Style, latex: LatexSession, nth: number, sent: Map<string, number>, pane?: number): string[] => {
+type DiagramState = { width: string | undefined; math: string | undefined }
+
+const diagramState = (latex: LatexSession, pane?: number): DiagramState => ({
+  width: pane !== undefined && pane < NARROW_PANE ? narrowHint(pane) : undefined,
+  math: latex.ready && !latex.stopped ? LATEX_HINT : undefined,
+})
+
+const changedHint = (previous: string | undefined, current: string | undefined, cleared: string): string[] =>
+  previous === current ? [] : [current ?? cleared]
+
+const diagramNotes = (previous: DiagramState | undefined, current: DiagramState): string[] => [
+  ...(previous ? [] : [HINT, FIGURE_HINT]),
+  ...changedHint(previous?.width, current.width, 'The terminal pane is wide again. The earlier narrow-pane guidance no longer applies.'),
+  ...changedHint(previous?.math, current.math, 'LaTeX image rendering is unavailable now. Write math as plain text or Unicode.'),
+]
+
+const hintsFor = (style: Style, previous: DiagramState | undefined, current: DiagramState, nth: number, sent: Map<string, number>): string[] => {
   const due = (hint: string): boolean => {
     const last = sent.get(hint)
     if (last !== undefined && nth - last < HINT_EVERY) return false
     sent.set(hint, nth)
     return true
   }
+  const notes = style.diagramHintsWhen === 'once'
+    ? diagramNotes(previous, current)
+    : [...[HINT, FIGURE_HINT].filter(due), ...(current.width ? [current.width] : []), ...(current.math ? [current.math].filter(due) : [])]
   return [
-    ...(style.diagramHints ? [HINT, FIGURE_HINT].filter(due) : []),
-    ...(style.diagramHints && pane !== undefined && pane < NARROW_PANE ? [narrowHint(pane)] : []),
-    ...(style.diagramHints && latex.ready && !latex.stopped ? [LATEX_HINT].filter(due) : []),
+    ...(style.diagramHints ? notes : []),
     ...(style.keyPointHint ? [KEY_POINT_HINT] : []),
     ...(style.issueHint && nth % 10 === 0 ? [ISSUE_HINT] : []),
   ]
@@ -987,6 +1088,37 @@ const removePaste = async ($: EngineInterface, item: Pasted): Promise<void> => {
   if (box.text.includes(item.tag)) await $.prompt.fill({ text: withoutTag(box.text, item.tag), mode: 'replace' })
 }
 
+const planOf = (tool: string, output: unknown): { plan: string; filePath?: string } | undefined => {
+  if (tool !== 'ExitPlanMode' || output === null || typeof output !== 'object') return undefined
+  const { plan, filePath, awaitingLeaderApproval } = output as { plan?: unknown; filePath?: unknown; awaitingLeaderApproval?: unknown }
+  if (awaitingLeaderApproval || typeof plan !== 'string' || !plan.trim()) return undefined
+  return typeof filePath === 'string' ? { plan, filePath } : { plan }
+}
+
+const drawPlans = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, blocks: ReturnType<typeof parse>, columns: number, drawn: Drawn, open?: string[], math?: Map<number, Typeset>): Drawn => {
+  for (const [i, block] of blocks.entries()) if (isPlan(style, block)) drawn.set(i, { element: renderPlan(el, style, drawMarkdown($, el, style, parse(block.lines.join('\n'), { numbers: style.highlightNumbers, paths: style.highlightPaths }), columns - planRoom(style), math, undefined, undefined, open), `b${i}`) })
+  return drawn
+}
+
+const planRow = async ($: EngineInterface, e: RenderInput<'ToolResult'>, style: Style, ctx: { probes: Probes; latex: LatexSession; pathChecks: PathChecks; surfaced: (base: Style, e: RenderInput<'ToolResult'>, links: LinkReach) => Style }): Promise<RenderElement | undefined> => {
+  const found = e.props.isErrored ? undefined : planOf(e.props.tool, e.props.output)
+  if (!found) return undefined
+  await locate($, style)
+  const el = $.ui.resolve(e)
+  const reach = await linkReach($, ctx.probes, style)
+  const inner = parse(found.plan, { numbers: style.highlightNumbers, paths: style.highlightPaths })
+  const drawn = await withFoundPaths($, ctx.pathChecks, ctx.surfaced(style, e, reach), inner)
+  const math = await mathOfBlocks($, ctx.latex, e.surface, inner)
+  const body = drawMarkdown($, el, drawn, [planBlock(found.plan)], columnsOf(e.viewport, drawn), undefined, undefined, undefined, await read($, unfolded), { id: e.props.tool_use_id, press: reach.marks }, math)
+  return <el.Box flexDirection="column" rowGap={1}>{renderPlanHead(el, drawn, found.filePath)}{body}</el.Box>
+}
+
+const tintedResult = async <T,>($: EngineInterface, e: RenderInput<'ToolResult'>, style: Style, engine: () => T | Promise<T>): Promise<RenderElement | T> => {
+  if (!style.highlightOutput || e.props.isErrored) return engine()
+  await locate($, style)
+  return renderToolText($.ui.resolve(e), style, e.props.tool, e.props.output, expandedRow(e.props), e.viewport?.columns) ?? engine()
+}
+
 const localeOf = async ($: EngineInterface, asked?: string): Promise<string> => asked ?? (await $.env.get('LC_ALL').catch(() => undefined)) ?? (await $.env.get('LANG').catch(() => undefined)) ?? ''
 
 export const register: Register = (on, options) => {
@@ -1003,13 +1135,14 @@ export const register: Register = (on, options) => {
   const shared = new Map<string, ReturnType<typeof parse>>()
   let prompts = 0
   const hintsSent = new Map<string, number>()
+  let hintSession: { sent?: DiagramState } = {}
   let pane: number | undefined
   const latex: LatexSession = { style, color: ratexColor(style.theme.diagramText ?? style.theme.codeText ?? '#808080'), pending: new Set(), wanted: new Set(), batch: [], queue: Promise.resolve() }
   const picked: Picked = { theme: firstTheme, options, latex }
   const probes: Probes = {}
   const pathChecks: PathChecks = { asked: new Set(), batch: [], found: new Set() }
   const forSurface = (base: Style, { surface, viewport }: { surface: RenderSurface; viewport?: { isFullscreen?: boolean } }, links: LinkReach): Style => {
-    const drawn = surface === 'terminal' ? { ...base, hyperlinks: links.hyperlinks, ...(links.http || links.editor ? { httpLinks: links.http, editorLinks: links.editor, obsidianLinks: links.editor && viewport?.isFullscreen === false, fileLinks: fileLinkRoot(links.files, viewport?.isFullscreen), pathLinks: links.paths } : {}) } : { ...base, hyperlinks: true, htmlCopy: null, nativeCode: true, gridFace: surface === 'desktop' || surface === 'vscode', monoFace: surface === 'desktop' && links.monoText, svgArt: surface === 'vscode' }
+    const drawn = surface === 'terminal' ? { ...base, hyperlinks: links.hyperlinks, ...(links.http || links.editor ? { httpLinks: links.http, editorLinks: links.editor, obsidianLinks: links.editor && viewport?.isFullscreen === false, fileLinks: links.files, pathLinks: links.paths } : {}) } : { ...base, hyperlinks: true, htmlCopy: null, nativeCode: true, gridFace: surface === 'desktop' || surface === 'vscode', monoFace: surface === 'desktop' && links.monoText, svgArt: surface === 'vscode' }
     return (surface === 'mobile' || surface === 'vscode') && drawn.copyButtonStyle === 'hover' ? { ...drawn, copyButtonStyle: 'inline' } : drawn
   }
   const fullWidth = (text: string) => (style.reorder && hasRtl(text) ? { width: '100%' as const } : {})
@@ -1027,30 +1160,41 @@ export const register: Register = (on, options) => {
     shellCommands.set(id, command)
     if (shellCommands.size > 500) shellCommands.delete(shellCommands.keys().next().value!)
   }
+  if (style.planStyle !== 'off') on('ui.render', { component: 'ToolResult', ...here }, async ($, e, next) => (await planRow($, e, style, { probes, latex, pathChecks, surfaced: forSurface })) ?? next(e))
   let firstEdit: string | undefined
-  if (options.toolRows !== false) {
-    on('ui.render', { component: 'ToolGroup', ...here }, async ($, e, next) => {
-      await locate($, style)
-      for (const call of e.props.calls) noteCommand(call.tool_use_id, call.tool, call.input)
-      if (quiet) for (const call of e.props.calls) if (call.tool_use_id && isReadOnlyCall(call.tool, call.input)) rememberCall(readOnlyCalls, call.tool_use_id)
-      if (e.props.isExpanded) {
-        for (const call of e.props.calls) if (call.tool_use_id) rememberCall(expandedCalls, call.tool_use_id, 500)
-        return next(e)
-      }
-      const dotDark = await darkDot($, style, groupRunning(e.props))
-      const drawn = forSurface(style, e, await linkReach($, probes, style))
-      return renderToolGroup($.ui.resolve(e), { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, e.props.calls.map(call => call.input)))), dotDark }, e.props.calls, e.props.isActive, e.viewport?.columns)
-    })
-    on('ui.render', { component: 'ToolUse', ...here }, async ($, e, next) => {
-      await locate($, style)
-      noteCommand(e.props.tool_use_id, e.props.tool, e.props.input)
-      if (quiet && isReadOnlyCall(e.props.tool, e.props.input)) rememberCall(readOnlyCalls, e.props.tool_use_id)
-      const dotDark = await darkDot($, style, e.props.isRunning)
-      const drawn = forSurface(style, e, await linkReach($, probes, style))
-      const grouped = expandedCalls.has(e.props.tool_use_id)
-      if (!grouped && !expandedRow(e.props)) return renderToolRow($.ui.resolve(e), { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, [e.props.input]))), dotDark }, e.props, e.viewport?.columns)
-      return renderExpandedCall($.ui.resolve(e), { ...style, dotDark }, e.props, grouped, e.viewport?.columns) ?? next(e)
-    })
+  const runs: Runs = { watch: { running: new Set(), done: new Set(), dropped: new Set() }, blinker, checks: pathChecks, style }
+  const toolRowsOn = options.toolRows !== false
+  on('ui.render', { component: 'ToolGroup', ...here }, async ($, e, next) => {
+    watchRuns($, runs, e.props.calls.map(call => ({ ...call, isRunning: e.props.isActive && call.isRunning })))
+    if (!toolRowsOn) return next(e)
+    await locate($, style)
+    for (const call of e.props.calls) noteCommand(call.tool_use_id, call.tool, call.input)
+    if (quiet) for (const call of e.props.calls) if (call.tool_use_id && isReadOnlyCall(call.tool, call.input)) rememberCall(readOnlyCalls, call.tool_use_id)
+    if (e.props.isExpanded) {
+      for (const call of e.props.calls) if (call.tool_use_id) rememberCall(expandedCalls, call.tool_use_id, 500)
+      return next(e)
+    }
+    const dotDark = await darkDot($, style, groupRunning(e.props))
+    const drawn = forSurface(style, e, await linkReach($, probes, style))
+    return renderToolGroup($.ui.resolve(e), { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, e.props.calls.map(call => call.input)))), dotDark }, e.props.calls, e.props.isActive, e.viewport?.columns)
+  })
+  on('ui.render', { component: 'ToolUse', ...here }, async ($, e, next) => {
+    watchRuns($, runs, [e.props])
+    if (!toolRowsOn) return next(e)
+    if (e.props.tool === SCRIPT_TOOL) {
+      const reach = await linkReach($, probes, style)
+      return scriptRow($, $.ui.resolve(e), e.viewport, forSurface(style, e, reach), e.props, reach.marks, () => next(e))
+    }
+    await locate($, style)
+    noteCommand(e.props.tool_use_id, e.props.tool, e.props.input)
+    if (quiet && isReadOnlyCall(e.props.tool, e.props.input)) rememberCall(readOnlyCalls, e.props.tool_use_id)
+    const dotDark = await darkDot($, style, e.props.isRunning)
+    const drawn = forSurface(style, e, await linkReach($, probes, style))
+    const grouped = expandedCalls.has(e.props.tool_use_id)
+    if (!grouped && !expandedRow(e.props)) return renderToolRow($.ui.resolve(e), { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, [e.props.input]))), dotDark }, e.props, e.viewport?.columns)
+    return renderExpandedCall($.ui.resolve(e), { ...style, dotDark }, e.props, grouped, e.viewport?.columns) ?? next(e)
+  })
+  if (toolRowsOn) {
     on('ui.render', { component: 'ToolResult', ...here }, async ($, e, next) => {
       const cards = (): Style => ({ ...style, pressPreview: e.surface === 'terminal' })
       if ((e.props.tool === 'Edit' || e.props.tool === 'Write') && !e.props.isErrored) return (await fileCard($, $.ui.resolve(e), e.props.output, e.props.tool_use_id, style, probes, cards, e.viewport?.columns)) ?? next(e)
@@ -1065,7 +1209,7 @@ export const register: Register = (on, options) => {
         const drawn = renderBashEdits(el, forSurface(cards(), e, await linkReach($, probes, style)), edits, folder($, el, await read($, unfolded), (await linkReach($, probes, style)).marks, style.folds === 'open'), e.props.tool_use_id, above !== null, notes, e.viewport?.columns)
         return above === null ? drawn : <el.Box flexDirection="column">{above}{drawn}</el.Box>
       }
-      if (!quietRow(expandedRow(e.props))) return next(e)
+      if (!quietRow(expandedRow(e.props))) return tintedResult($, e, style, () => next(e))
       await locate($, style)
       const el = $.ui.resolve(e)
       const shell = e.props.tool === 'Bash' || e.props.tool === 'PowerShell'
@@ -1073,28 +1217,9 @@ export const register: Register = (on, options) => {
       if (shell && (out.backgroundTaskId || out.isImage || out.interrupted)) return next(e)
       if (e.props.isErrored) return renderFailure(el, style, e.props.output) ?? next(e)
       if (rowOnly(e.props.tool_use_id)) return <el.Box />
-      return shell ? renderShellResult(el, style, e.props.output) : next(e)
+      return shell ? renderShellResult(el, style, e.props.output) : tintedResult($, e, style, () => next(e))
     })
   }
-
-  on('tool.call', async ($, e, next) => {
-    if (style.runningDot !== 'blink') {
-      const done = await next(e)
-      located.delete(style)
-      forgetMisses(pathChecks, e)
-      return done
-    }
-    blinker.tools++
-    await keepBlinking($, blinker)
-    try {
-      return await next(e)
-    } finally {
-      blinker.tools--
-      await keepBlinking($, blinker)
-      located.delete(style)
-      forgetMisses(pathChecks, e)
-    }
-  })
 
   on('session.start', async ($, e, next) => {
     located.delete(style)
@@ -1143,13 +1268,16 @@ export const register: Register = (on, options) => {
     return { text: await setTheme($, picked, name) }
   })
 
-  on('ui.render', { component: 'TurnDuration', ...here }, async ($, e) => {
+  on('ui.render', { component: 'TurnDuration', ...here }, async ($, e, next) => {
+    const row = await next(e)
+    if (e.props.waitingFor) return row
     const at = style.clock === 'off' ? undefined : endedAt(await read($, turnEnds), e.props.durationMs, await firstDrawn($, e.requestId))
     const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
-    return renderTurnDuration($.ui.resolve(e), style, e.props.word, e.props.durationMs, time)
+    return swapTurnLine(row, renderTurnDuration($.ui.resolve(e), style, e.props.word, e.props.durationMs, time))
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) await settleRuns($, runs)
     if (style.clock !== 'off' && e.agentId === undefined) {
       const at = await $.clock.now()
       await persist($, () => update($, turnEnds, list => withRecord(list, { durationMs: e.durationMs, at })))
@@ -1170,6 +1298,17 @@ export const register: Register = (on, options) => {
     }
   })
 
+  on('session.compact', async (_, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && !('skip' in (result ?? {}))) hintSession = {}
+    return result
+  })
+
+  on('session.end', async (_, e, next) => {
+    hintSession = {}
+    return next(e)
+  })
+
   on('prompt.submit', async ($, e, next) => {
     located.delete(style)
     await markUnread($, style, e, blinker)
@@ -1181,8 +1320,12 @@ export const register: Register = (on, options) => {
     await probe($, style, probes)
     if (!takesHint(e.origin) || (style.surfaces && !(await drawsWhereAsked($, e.origin, style.surfaces)))) return next(e)
     if (style.diagramHints) void latexEngine($, latex)
-    const hints = hintsFor(style, latex, prompts++, hintsSent, pane)
-    return hints.length ? next({ ...e, context: [...(e.context ?? []), ...hints] }) : next(e)
+    const session = hintSession
+    const current = diagramState(latex, pane)
+    const hints = hintsFor(style, session.sent, current, prompts++, hintsSent)
+    const result = await next(hints.length ? { ...e, context: [...(e.context ?? []), ...hints] } : e)
+    if (result.drop === undefined) session.sent = current
+    return result
   })
 
   on('prompt.change', async ($, e, next) => {
@@ -1276,7 +1419,7 @@ export const register: Register = (on, options) => {
     if (!own) return next(e)
     const at = style.clock === 'off' ? undefined : sentAt(await read($, sent), e.props.text, await firstDrawn($, e.requestId))
     const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
-    if (style.promptStyle === 'off') return time === undefined ? next(e) : next({ ...e, props: { ...e.props, text: `[${time}] ${e.props.text}` } })
+    if (style.promptStyle === 'off') return withPromptCopy($, $.ui.resolve(e), style, e.props.text, e.requestId, await (time === undefined ? next(e) : next({ ...e, props: { ...e.props, text: `[${time}] ${e.props.text}` } })))
     const el = $.ui.resolve(e)
     const drawn = await unreadLook($, style, forSurface(style, e, await linkReach($, probes, style)), e.props.text, e.requestId)
     const columns = columnsOf(e.viewport, drawn)
@@ -1297,7 +1440,7 @@ export const register: Register = (on, options) => {
     const avatar = style.userAvatar && (await imagesOn($, probes, e.surface)) ? await remember(avatars, `user:${style.userAvatar}`, () => userAvatarOf($, style.userAvatar, style.home), 10) : undefined
     const found = style.sentImages === 'thumbnail' && 'Image' in el && (await imagesOn($, probes, e.surface)) ? picturesFor(await read($, sentPictures), e.props.text) : undefined
     const pictures: PictureDraw | undefined = found?.size ? (tag, key) => (found.has(tag) && 'Image' in el ? renderSentPicture(el, el.Image, found.get(tag)!, key, item => void zoomPaste($, item)) : null) : undefined
-    return renderUserPrompt(el, drawn, e.props.text, columns, time, paste, avatar, pictures)
+    return withPromptCopy($, el, drawn, e.props.text, e.requestId, renderUserPrompt(el, drawn, e.props.text, columns, time, paste, avatar, pictures))
   })
 
   on('ui.render', { component: 'AssistantMessage', ...here }, async ($, e, next) => {

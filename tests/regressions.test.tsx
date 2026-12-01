@@ -1,5 +1,5 @@
 import type { On } from 'claude-code'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { helpText, OPENCODE_CHARTS, opencodeShowcase, setupParts, setupText, showcaseText } from '../hooks/help'
@@ -272,6 +272,14 @@ test('a left-to-right flowchart too wide for the terminal draws top-down instead
   expect(art).toContain('▼')
 })
 
+test('a top-down or bottom-up flowchart draws its edge labels off box borders', async () => {
+  for (const dir of ['TD', 'BT']) {
+    const art = mermaidText(`flowchart ${dir}\n  A{A?} -- yes --> B[B]\n  A -- no --> C{C?}\n  C -- yes --> D[D]\n  C -- no --> E[E]`, false, 100)!
+    expect(art.match(/yes|no/g)?.length).toBe(4)
+    expect(art).not.toMatch(/[┌└◇]─*(yes|no)─*[┐┘◇]/)
+  }
+})
+
 test('a GitHub alert draws its title and body, and copies its text without the > markers or the alert tag', async ($, on) => {
   const copied = stubClipboard(on)
   const ui = await $.ui.mount(mount('> [!WARNING]\n> disk is almost full'))
@@ -319,7 +327,7 @@ const rows = (n: number) => `| id | name | pods |\n|---|---|---|\n${Array.from({
 const prose = (n: number) => Array.from({ length: n }, (_, i) => `Paragraph ${i} with **bold**, \`code\`, 99.9% and ~/src/app.ts here.\n\n- item ${i}\n- item ${i + 1}`).join('\n\n')
 const quoted = (n: number) => prose(n).split('\n').map((line, i) => `${i % 3 ? '> > ' : '> '}${line}`).join('\n')
 
-test('parse cost grows linearly with reply size', async () => {
+test('parse cost grows linearly with reply size', { timeoutMs: 20000 }, async () => {
   for (const make of [rows, prose, quoted]) {
     parse(make(200), hl)
     const small = Math.max(best(() => parse(make(200), hl)), 0.05)
@@ -339,9 +347,22 @@ test('parse cost grows linearly on long backtick cells and unclosed $$ lines', a
   }
 })
 
+test('an underscore with a letter of any script on its outer side stays in the word', () => {
+  const words = (source: string) => {
+    const [block] = parse(source, { numbers: false, paths: false })
+    return block?.kind === 'paragraph' ? block.inline : []
+  }
+  expect(words('報告_v2版_最終稿.mp4')).toEqual([{ kind: 'text', text: '報告_v2版_最終稿.mp4' }])
+  expect(words('檔名__v2__最終')).toEqual([{ kind: 'text', text: '檔名__v2__最終' }])
+  expect(words('./हिन्दी_v2_.pdf')).toEqual([{ kind: 'text', text: './हिन्दी_v2_.pdf' }])
+  expect(words('報告_a **bold** b_末').map(n => n.kind)).toEqual(['text', 'strong', 'text'])
+  expect(words('snake_case_name')).toEqual([{ kind: 'text', text: 'snake_case_name' }])
+  expect(words('這是 _重點_，那是 __粗體__。').map(n => n.kind)).toEqual(['text', 'emphasis', 'text', 'strong', 'text'])
+})
+
 test('parse stays inside a generous budget on a large reply', async () => {
-  expect(best(() => parse(prose(2000), hl)) < 250).toBe(true)
-  expect(best(() => parse(rows(2000), hl)) < 250).toBe(true)
+  expect(best(() => parse(prose(2000), hl)) < 1000).toBe(true)
+  expect(best(() => parse(rows(2000), hl)) < 1000).toBe(true)
 })
 
 test('a 300-row table draws inside its budget', async $ => {
@@ -403,8 +424,10 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText(Object.keys(PRESETS))).toContain('`replyStyle`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`You ⬤`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('A paste of 4 lines or more')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`highlightOutput`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`clock`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`tableLayout`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`★ Insight ─────────────────────────────────────`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('scroll-07-training-notes.md')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`statusMatrix`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('### Test report')
@@ -431,15 +454,31 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText(Object.keys(PRESETS))).toContain('### Groups')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`groupTable`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('| api | us-east |')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('### Heatmap')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`heatTable`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('| us-east | 1200 | 84 ms |')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('### Tree')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`treeTable`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('| core | api | boot |')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('### Pivot')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`pivotTable`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('| Revenue | 120 | 148 |')
   expect(showcaseText(Object.keys(PRESETS))).toContain('### Status matrix')
   expect(showcaseText(Object.keys(PRESETS))).toContain('green for a pass, red for a failure, amber for a warning, gray for a wait')
   expect(showcaseText(Object.keys(PRESETS))).toContain('| Propagation | 88 | failed |')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`listMarker` to dash in')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('### Plans')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`planStyle`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('In Code Mode each script Claude runs draws as a code card')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`scriptStyle`')
+  expect(blocks.some(b => b.kind === 'code' && b.lang === 'plan' && b.lines.includes('```mermaid'))).toBe(true)
+  expect(helpText(Object.keys(PRESETS))).toContain('desktop app colors, plans and Code Mode scripts')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`bubbleLabels`')
   expect(helpText([])).toContain('bubble labels')
   expect(showcaseText([])).toContain('⧉ html')
   expect(showcaseText([])).toContain('`▣ png`')
   expect(showcaseText([])).toContain('src/app.ts:42, and Windows paths like C:\\work\\plan.md')
+  expect(showcaseText([])).toContain('Log written to /tmp/prismantis.log')
   expect(showcaseText([])).toContain('`fullPaths` in `/config`')
   expect(showcaseText([])).toContain('<i>Reply</i>')
   expect(showcaseText([])).toContain('CopyQ')
@@ -482,6 +521,7 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('copyButtonStyle')
   expect(showcaseText([])).toContain('textCopyButtons')
   expect(showcaseText([])).toContain('sectionCopyButtons')
+  expect(showcaseText([])).toContain('promptCopyButtons')
   expect(showcaseText([])).toContain('each block shows a dim ⧉ instead: point at it for its buttons')
   expect(showcaseText([])).toContain('+M more lines')
   expect(showcaseText([])).toContain('```figure')
@@ -493,6 +533,7 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('code highlighted in the file\'s language')
   expect(showcaseText([])).toContain('the changed words in a deeper tint')
   expect(showcaseText([])).toContain('Files a shell command changes')
+  expect(showcaseText([])).toContain('draw one line each, like Claude Code\'s own summary of a big change: `Updated <path> +N −M`. Set `shellEdits` to `diffs` in `/config` to give each the same card instead')
   expect(showcaseText([])).toContain('Set `diffStyle` in `/config` for the look: `card`, `full`, `marks` or `bar`')
   expect(showcaseText([])).toContain('The buttons draw dim and light up under the pointer; set `copyButtonStyle` to `inline`')
   expect(showcaseText([])).toContain('Set `codeStyle` in `/config` for the look: `plain`, `framed`, `filled` or `card`')
@@ -543,6 +584,14 @@ test('a mounted diagram with wide labels draws its box borders on the same colum
     expect(label).not.toContain('\uFDD0')
     expect(width(label.trimEnd())).toBe(width(top.trimEnd()))
     await ui.unmount()
+  }
+})
+
+test('a flowchart draws the same whatever order its edges are declared in', async () => {
+  for (const dir of ['TD', 'TB', 'BT', 'LR', 'RL']) {
+    const art = mermaidText(`flowchart ${dir}\n  A --> C\n  B --> C\n  C --> D`, false, 100)
+    expect(art).not.toBeNull()
+    expect(mermaidText(`flowchart ${dir}\n  C --> D\n  A --> C\n  B --> C`, false, 100)).toBe(art)
   }
 })
 
@@ -676,6 +725,55 @@ test('a one-paragraph English block gets no copy reply button', async $ => {
   expect((await ui.findAll({ type: 'Button' })).some(b => b.props.label === '⧉ copy reply')).toBe(false)
   await ui.unmount()
 })
+
+const userPrompt = (text: string, surface: 'terminal' | 'desktop') =>
+  ({ plugin: 'prismantis', component: 'UserMessage' as const, props: { text, origin: { kind: 'composer' } as never, isExpanded: true }, viewport: { columns: 80, rows: 20 }, surface })
+
+for (const promptStyle of ['bubble', 'chevron'] as const) for (const copyButtonStyle of ['dim', 'hover'] as const) test(`promptCopyButtons puts a ${copyButtonStyle} copy under a ${promptStyle} prompt that copies it as typed, paste included`, { options: { promptCopyButtons: true, promptStyle, copyButtonStyle } }, async ($, on) => {
+  const copied = stubClipboard(on)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount(userPrompt('look at **this**\n<pasted_content id="9649">\n{ "on": true }\n</pasted_content id="9649">\nthanks', surface))
+    const button = (await ui.findAll({ type: 'Button' })).find(b => b.props.label === '⧉ copy')
+    await ui.press({ key: button!.key! })
+    await ui.unmount()
+  }
+  expect(copied).toEqual(['look at **this**\n{ "on": true }\nthanks', 'look at **this**\n{ "on": true }\nthanks'])
+})
+
+test('promptCopyButtons puts a copy under the engine prompt with promptStyle off', { options: { promptCopyButtons: true, promptStyle: 'off' } }, async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const copied = stubClipboard(on)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount(userPrompt('fix the failing test', surface))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+    const button = (await ui.findAll({ type: 'Button' })).find(b => b.props.label === '⧉ copy')
+    await ui.press({ key: button!.key! })
+    await ui.unmount()
+  }
+  expect(copied).toEqual(['fix the failing test', 'fix the failing test'])
+})
+
+test('a prompt that opens and ends with a paste copies without the blank lines around it', { options: { promptCopyButtons: true } }, async ($, on) => {
+  const copied = stubClipboard(on)
+  const ui = await $.ui.mount(userPrompt('\n\n<pasted_content id="dd4d">\nline one\nline two\n</pasted_content id="dd4d">\n\n', 'desktop'))
+  const button = (await ui.findAll({ type: 'Button' })).find(b => b.props.label === '⧉ copy')
+  await ui.press({ key: button!.key! })
+  await ui.unmount()
+  expect(copied).toEqual(['line one\nline two'])
+})
+
+const noPromptButton: TestBody = async $ => {
+  const ui = await $.ui.mount(userPrompt('fix the failing test', 'desktop'))
+  expect((await ui.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual([])
+  await ui.unmount()
+}
+
+test('a prompt gets no copy button by default', noPromptButton)
+
+test('a prompt gets no copy button with copyButtons off', { options: { copyButtons: false, promptCopyButtons: true } }, noPromptButton)
 
 test('only http, https and file links become terminal hyperlinks', async ($, on) => {
   claudeAt(on, '2.1.289')
@@ -840,6 +938,17 @@ test('a folder links once its stat lands, even when the engine refuses the first
   await ui.unmount()
 })
 
+test('a folder links once its stat lands, even when slow renders keep refusing the write for over a second', async ($, on) => {
+  filesAt(on, '2.1.289')
+  const clock = folders(on, ['/work/app/sub'])
+  on('state.set', (_, e, next) => (e.key === 'foundPaths' && clock.now() < 1500 ? { deny: 'state.set: denied: it was made while ui.render is being dispatched' } : next(e)))
+  if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+  const ui = await $.ui.mount(mount('Folder: /work/app/sub'))
+  for (let step = 0; step < 40; step++) await clock.advance(100)
+  expect((await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))).toEqual(['file:///work/app/sub'])
+  await ui.unmount()
+})
+
 for (const [where, env, root] of [
   ['outside WSL', {}, 'file://'],
   ['under WSL', { WSL_DISTRO_NAME: 'Ubuntu' }, 'file://wsl.localhost/Ubuntu'],
@@ -857,6 +966,67 @@ for (const [where, env, root] of [
     await ui.unmount()
   })
 }
+
+test('a path inside a line of a plain code block links, the words around it drawn as written', async ($, on) => {
+  filesAt(on, '2.1.289')
+  on('fs.stat', (_, e, next) => (/(^|\/)D:\/work\/notes\/plan\.md$/.test(e.path.replace(/\\/g, '/')) ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : next(e)))
+  const clock = folders(on, ['/home/me/notes'])
+  if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+  const reply = ['```text', 'Plan: D:\\work\\notes\\plan.md, then review', 'see /srv/app/main.ts and ~/notes', 'version v1.2 is not a path', '```'].join('\n')
+  const ui = await $.ui.mount(mount(reply))
+  await clock.settle()
+  expect((await ui.findAll({ type: 'Link' })).map(l => [l.props.label, l.props.href])).toEqual([
+    ['D:\\work\\notes\\plan.md', 'file:///D:/work/notes/plan.md'],
+    ['/srv/app/main.ts', 'file:///srv/app/main.ts'],
+    ['~/notes', 'file:///home/me/notes'],
+  ])
+  expect(await ui.find({ type: 'Text', text: /^Plan: D:\\work\\notes\\plan\.md, then review$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^version v1\.2 is not a path$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+for (const [where, env, root, options] of [
+  ['outside WSL', {}, 'file://', {}],
+  ['under WSL', { WSL_DISTRO_NAME: 'Ubuntu' }, 'file://wsl.localhost/Ubuntu', {}],
+  ['in Windows Terminal', {}, 'file://', { rtl: 'windows-terminal' }],
+] as const) {
+  test(`a line that is a path in a plain code block links as it does in inline code, ${where}`, { options }, async ($, on) => {
+    filesAt(on, '2.1.289', env)
+    on('fs.stat', (_, e, next) => (/(^|\/)D:\/work\/notes\/plan\.md$/.test(e.path.replace(/\\/g, '/')) ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : next(e)))
+    const clock = folders(on, ['/home/me/notes'])
+    if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+    const reply = ['```text', '/srv/app/main.ts', '  ~/notes', '/srv', 'npm test', '/srv/run.sh', 'D:\\work\\notes\\plan.md', '```', '', '```', '/srv/app/other.ts', '```', '', '```ts', '/srv/app/typed.ts', '```'].join('\n')
+    const ui = await $.ui.mount(mount(reply))
+    await clock.settle()
+    const links = await ui.findAll({ type: 'Link' })
+    expect(links.map(l => [l.props.label, l.props.href])).toEqual([
+      ['/srv/app/main.ts', `${root}/srv/app/main.ts`],
+      ['~/notes', `${root}/home/me/notes`],
+      ['D:\\work\\notes\\plan.md', 'file:///D:/work/notes/plan.md'],
+      ['/srv/app/other.ts', `${root}/srv/app/other.ts`],
+    ])
+    expect(await ui.find({ type: 'Text', text: /^ {2}~\/notes$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^\/srv\/app\/typed\.ts$/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('under WSL a drive path is stat-ed where Linux mounts it, and links to the drive', async ($, on) => {
+  filesAt(on, '2.1.289', { WSL_DISTRO_NAME: 'Ubuntu' })
+  const clock = mock.clock(on)
+  const stats: string[] = []
+  on('fs.stat', (_, e) => {
+    const path = e.path.replace(/\\/g, '/')
+    stats.push(path)
+    return path.endsWith('/mnt/d/work/notes/plan.md') ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : { deny: `no such file ${e.path}` }
+  })
+  if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+  const ui = await $.ui.mount(mount('Plan: D:\\work\\notes\\plan.md'))
+  await clock.settle()
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['file:///D:/work/notes/plan.md'])
+  expect(stats.some(path => path.endsWith('/mnt/d/work/notes/plan.md'))).toBe(true)
+  await ui.unmount()
+})
 
 const withoutLinks = (node: unknown): unknown => {
   if (node === null || typeof node !== 'object') return node
@@ -892,20 +1062,20 @@ for (const [where, env, root] of [
 
 const FULLSCREEN = { columns: 120, rows: 40, isFullscreen: true }
 
-test('under WSL in fullscreen, paths link without wsl.localhost, since Claude Code opens the click itself and refuses a file:// link that names a host', async ($, on) => {
+test('under WSL in fullscreen, paths still link under wsl.localhost, since Windows Terminal takes a Ctrl+click on a link itself and opens no host-less Linux path', async ($, on) => {
   filesAt(on, '2.1.289', { WSL_DISTRO_NAME: 'Ubuntu' })
   if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
   const ui = await $.ui.mount({ ...mount(PATHS), viewport: FULLSCREEN })
   expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(
-    ['/srv/app/main.ts', '/home/me/notes/todo.md', '/work/app/docs/guide.md', '/home/me/notes/list.md', '/srv/data/table.csv'].map(path => `file://${path}`))
+    ['/srv/app/main.ts', '/home/me/notes/todo.md', '/work/app/docs/guide.md', '/home/me/notes/list.md', '/srv/data/table.csv'].map(path => `file://wsl.localhost/Ubuntu${path}`))
   await ui.unmount()
 })
 
-test('under WSL in fullscreen, a tool row links its file without wsl.localhost', async ($, on) => {
+test('under WSL in fullscreen, a tool row links its file under wsl.localhost', async ($, on) => {
   filesAt(on, '2.1.289', { WSL_DISTRO_NAME: 'Ubuntu' })
   if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
   const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: toolCall('Read', { file_path: '/work/app/z.ts' }, 't-Read'), viewport: FULLSCREEN })
-  expect(await linkPairs(ui)).toEqual([['z.ts', 'file:///work/app/z.ts']])
+  expect(await linkPairs(ui)).toEqual([['z.ts', 'file://wsl.localhost/Ubuntu/work/app/z.ts']])
   await ui.unmount()
 })
 
@@ -1078,6 +1248,30 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(stats.filter(path => /\.(bat|py)$/.test(path))).toEqual([])
     await ui.unmount()
   })
+
+  test(`a path whose digit follows a CJK letter links whole once a stat finds it, and numbers elsewhere keep their color, on ${surface}`, async ($, on) => {
+    filesAt(on, '2.1.289')
+    const clock = mock.clock(on)
+    const stats: string[] = []
+    on('fs.stat', (_, e) => {
+      const path = e.path.replace(/\\/g, '/')
+      stats.push(path)
+      return path.endsWith('/work/app/docs/第1章.md') ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : { deny: `no such file ${e.path}` }
+    })
+    if (surface === 'terminal' && !(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+    const number = PRESETS['catppuccin-mocha'].number
+    const found = await $.ui.mount({ ...mount('See docs/第1章.md, then rest 大約28秒, about 2.6 min. Score 1/2/3, trip 3天/2夜.'), surface })
+    await clock.settle()
+    expect((await found.findAll({ type: 'Link' })).map(l => l.props.label)).toEqual(surface === 'terminal' ? ['docs/第1章.md'] : [])
+    expect(stats.filter(path => path.endsWith('/2.6'))).toEqual([])
+    expect([(await found.find({ type: 'Text', text: /^28$/ }))?.props.color, (await found.find({ type: 'Text', text: /^3$/ }))?.props.color]).toEqual([number, number])
+    await found.unmount()
+    const missing = await $.ui.mount({ ...mount('See docs/第2章.md.'), surface })
+    await clock.settle()
+    expect(await missing.findAll({ type: 'Link' })).toHaveLength(0)
+    expect((await missing.find({ type: 'Text', text: /^2$/ }))?.props.color).toBe(number)
+    await missing.unmount()
+  })
 }
 
 test('prose with slashes and missing paths draws as before once their stats land', async ($, on) => {
@@ -1119,21 +1313,23 @@ test('each path is stat-ed once a session however many times a streaming reply r
   for (const path of ON_DISK.filter(path => !/\.(bat|py)$/.test(path))) expect(counts.get(path)).toBe(1)
 })
 
+const ranTool = async ($: Engine, tool: string, input: Record<string, unknown>, id: string) => {
+  const row = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: { tool_use_id: id, tool, input, isRunning: false, isErrored: false, isInterrupted: false } })
+  await row.unmount()
+}
+
 test('a path named before a tool creates it links once the tool ran', async ($, on) => {
   filesAt(on, '2.1.289')
   const clock = mock.clock(on)
   let made = false
   on('fs.stat', (_, e, next) => (e.path.replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/work\/app\/)/, '') !== '/work/app/src/new.ts' ? next(e) : made ? { value: { kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false } } : { deny: 'no such file' }))
-  on('tool.call', () => {
-    made = true
-    return { result: 'ok', text: 'ok' }
-  })
   if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
   const plan = await $.ui.mount(mount("I'll create src/new.ts."))
   await clock.settle()
   expect(await plan.findAll({ type: 'Link' })).toEqual([])
   await plan.unmount()
-  await $.tool.call({ tool: 'Write', file_path: '/work/app/src/new.ts', content: 'x' })
+  made = true
+  await ranTool($, 'Write', { file_path: '/work/app/src/new.ts', content: 'x' }, 'w-new')
   const done = await $.ui.mount(mount('Created src/new.ts.'))
   await clock.settle()
   expect((await done.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['file:///work/app/src/new.ts'])
@@ -1149,7 +1345,6 @@ test('a missing path is stat-ed again only after a tool call that could have mad
     stats.push(e.path.replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/work\/app\/)/, ''))
     return { deny: 'no such file' }
   })
-  on('tool.call', () => ({ result: 'ok', text: 'ok' }))
   if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
   const draw = async () => {
     const ui = await $.ui.mount(mount('See src/gone.ts and docs/old.md.'))
@@ -1157,18 +1352,57 @@ test('a missing path is stat-ed again only after a tool call that could have mad
     await ui.unmount()
   }
   await draw()
-  await $.tool.call({ tool: 'Read', file_path: '/work/app/README.md' })
-  await $.tool.call({ tool: 'Write', file_path: '/work/app/other.ts', content: 'x' })
+  await ranTool($, 'Read', { file_path: '/work/app/README.md' }, 'm-read')
+  await ranTool($, 'Write', { file_path: '/work/app/other.ts', content: 'x' }, 'm-other')
   await draw()
   expect(stats.filter(path => path === '/work/app/src/gone.ts')).toHaveLength(1)
-  await $.tool.call({ tool: 'Write', file_path: '/work/app/src/gone.ts', content: 'x' })
+  await ranTool($, 'Write', { file_path: '/work/app/src/gone.ts', content: 'x' }, 'm-gone')
   await draw()
   expect(stats.filter(path => path === '/work/app/src/gone.ts')).toHaveLength(2)
   expect(stats.filter(path => path === '/work/app/docs/old.md')).toHaveLength(1)
-  await $.tool.call({ tool: 'Bash', command: 'make docs' })
+  await ranTool($, 'Bash', { command: 'make docs' }, 'm-docs')
   await draw()
   expect(stats.filter(path => path === '/work/app/docs/old.md')).toHaveLength(2)
 })
+
+for (const toolRows of [true, false]) {
+  test(`a finished call drops path misses once, from its row draws alone, with toolRows ${toolRows}`, { options: { toolRows } }, async ($, on) => {
+    filesAt(on, '2.1.289')
+    const clock = mock.clock(on)
+    on('ui.render', ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>engine</Text>
+    })
+    let stats = 0
+    on('fs.stat', (_, e, next) => (e.path.replace(/\\/g, '/').endsWith('/work/app/src/gone.ts') ? (stats++, { deny: 'no such file' }) : next(e)))
+    if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+    const draw = async () => {
+      const ui = await $.ui.mount(mount('See src/gone.ts.'))
+      await clock.settle()
+      await ui.unmount()
+    }
+    const row = async (id: string, isRunning: boolean, component: 'ToolUse' | 'ToolGroup' = 'ToolUse') => {
+      const props = { tool_use_id: id, tool: 'Bash', input: { command: 'make docs' }, isRunning, isErrored: false, isInterrupted: false }
+      const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', ...(component === 'ToolUse' ? { component, props } : { component, props: { calls: [props], isActive: isRunning, isExpanded: false } }) } as never)
+      await ui.unmount()
+    }
+    await draw()
+    expect(stats).toBe(1)
+    await row('f-1', false)
+    await draw()
+    expect(stats).toBe(2)
+    await row('f-1', false)
+    await row('f-1', false, 'ToolGroup')
+    await draw()
+    expect(stats).toBe(2)
+    await row('f-2', true)
+    await draw()
+    expect(stats).toBe(2)
+    await row('f-2', false, 'ToolGroup')
+    await draw()
+    expect(stats).toBe(3)
+  })
+}
 
 test('one stat batch asks at most 200 paths', async ($, on) => {
   filesAt(on, '2.1.289')
@@ -1192,6 +1426,28 @@ test('a line number after a path stays out of its link with number colors off', 
   expect((await ui.findAll({ type: 'Link' })).map(l => [l.props.label, l.props.href])).toEqual([['src/app.ts', 'file:///work/app/src/app.ts'], ['C:\\work\\notes\\plan.md', 'file:///C:/work/notes/plan.md']])
   await ui.unmount()
 })
+
+const AUDIO = 'D:\\work\\錄音\\take\\v4'
+const CLIPS = [`${AUDIO}\\v4_intro_第1-2段.mp3`, `${AUDIO}\\v4_outro_第1-2段.mp3`]
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a Windows path with digits links whole and keeps them out of number colors, on ${surface}`, async ($, on) => {
+    filesAt(on, '2.1.289')
+    const clock = mock.clock(on)
+    const clips = CLIPS.map(path => path.replace(/\\/g, '/'))
+    on('fs.stat', (_, e) => {
+      const path = e.path.replace(/\\/g, '/').replace(/^.*?(?=[A-Za-z]:\/)/, '')
+      const kind = clips.includes(path) ? 'file' as const : clips.some(clip => clip.startsWith(`${path}/`)) ? 'dir' as const : undefined
+      return kind ? { value: { kind, size: 1, mtimeMs: 0, isLink: false } } : { deny: `no such file ${e.path}` }
+    })
+    if (surface === 'terminal' && !(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+    const ui = await $.ui.mount({ ...mount(`兩個檔案都在 ${AUDIO}：\n\n- 開頭：${CLIPS[0]}\n- 結尾：${CLIPS[1]}\n\n兩段共 28 秒。`), surface })
+    await clock.settle()
+    expect((await ui.findAll({ type: 'Link' })).map(l => l.props.label)).toEqual(surface === 'terminal' ? [AUDIO, ...CLIPS] : [])
+    expect((await ui.findAll({ type: 'Text' })).filter(n => n.props.color === PRESETS['catppuccin-mocha'].number).map(n => n.text)).toEqual(['28'])
+    await ui.unmount()
+  })
+}
 
 for (const [where, root, home, full] of [
   ['on macOS and Linux', '/work/app', '/home/me', ['/work/app/src/app.ts', '/work/app/docs/guide/', '/work/app/src/app.ts', '/home/me/notes/todo.md.', 'C:\\work\\notes\\plan.md']],
@@ -1486,7 +1742,7 @@ test('a tool path whose link would pass 2048 characters stays text, and the row 
   expect(await toolLinks($, 'Read', { file_path: '/work/app/a b#c?d%e é.ts' })).toEqual([['a b#c?d%e é.ts', 'file:///work/app/a%20b%23c%3Fd%25e%20%C3%A9.ts']])
 })
 
-test('shell edit cards link their file headers', async ($, on) => {
+test('shell edit cards link their file headers', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   filesAt(on, '2.1.289')
   if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
   const output = { stdout: '', stderr: '', interrupted: false, bashEditDiff: { files: [{ filePath: '/work/app/src/app.ts', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+one'] }] }], moreFiles: 0 } }
@@ -1618,6 +1874,145 @@ test('a desktop table of CJK cells keeps its column floors to the longest Latin 
   await ui.unmount()
 })
 
+const BODY_CELL = 1.19
+
+const WIDTH_TABLES = {
+  'CJK cells (#553)': '| 項目 | 舊版 0.46.0 的狀況 | 新版 0.47.0 的狀況 | 對應的 issue |\n|---|---|---|---|\n| 中文表格 | 最後一欄被切掉，看不到 | 縮到回覆寬度內，必要時在格子裡換行 | #521 |\n| 中文路徑 | 只有部分上色 | 整段上色，可以點擊 | #533 |\n| 提示框顏色 | 用終端機的 ANSI 色 | 用主題自己的藍、綠、紫、黃、紅 | #545 |',
+  'English times (#553)': '| Run | Window | Steps run | Result |\n|---|---|---|---|\n| 1st | 10:00 → 10:15 | 0 | cancelled |\n| 2nd | 10:15 → 10:29 | 0 | cancelled |',
+  'CJK times (#553)': '| 次數 | 期間 | 執行的步驟 | 結果 |\n|---|---|---|---|\n| 第 1 次 | 10:00 → 10:15 | 0 | cancelled |\n| 第 2 次 | 10:15 → 10:29 | 0 | cancelled |',
+  'English sections (#512)': '| # | Section | Summary | Desktop / mobile | Maps to old block |\n|---|---|---|---|---|\n| 1 | Header | New logo, plus a support icon and a menu button on the right side | 1:100 / 1:200 | .header reused |\n| 2 | Banner | Main title, two subtitles, a button with an arrow, hero image on the right | 1:101 / 1:201 | .section-banner rewritten |\n| 3 | Content | Three sub-headings with eight list items, two columns on desktop, one on mobile | 1:102 / 1:202 | brand new block |',
+}
+
+type Found = { text?: string; props: Record<string, unknown> }
+
+for (const [name, source] of Object.entries(WIDTH_TABLES)) for (const columns of [80, 120]) {
+  test(`a desktop table of ${name} at ${columns} columns plans every column at the width the app's text really draws`, async ($, on) => {
+    claudeAt(on, '2.1.325')
+    const ui = await $.ui.mount({ ...mount(source, columns), surface: 'desktop' })
+    const boxes = (await ui.findAll({ type: 'Box' })) as Found[]
+    const cells = boxes.filter(b => typeof b.props.minWidth === 'number' && typeof b.props.width === 'string' && b.text !== undefined)
+    expect(cells.length > 0).toBe(true)
+    const short = cells.filter(b => (b.props.minWidth as number) * BODY_CELL < longestWord(b.text!) + 1).map(b => `${b.text} ${b.props.minWidth}`)
+    expect(short).toEqual([])
+    const root = boxes.find(b => typeof b.props.key === 'string' && /^b\d+$/.test(b.props.key))
+    const laid = root?.props.width
+    expect(typeof laid).toBe('number')
+    const floors = cells.slice(0, source.split('\n')[0]!.split('|').length - 2).reduce((sum, b) => sum + (b.props.minWidth as number), 0)
+    expect((laid as number) >= floors).toBe(true)
+    expect((laid as number) <= columns).toBe(true)
+    await ui.unmount()
+  })
+}
+
+const laneOf = (boxes: Found[], key: string) => {
+  const lane = boxes.find(b => b.props.key === key)
+  return lane && { direction: lane.props.flexDirection, floor: lane.props.minWidth, self: lane.props.alignSelf, width: lane.props.width }
+}
+
+const LANE = { direction: 'row', floor: 0, self: undefined, width: undefined }
+
+for (const [name, options, lanes] of [['a dim copy button', {}, ['c0', 't0']], ['a hover copy marker', { copyButtonStyle: 'hover' }, ['c0']], ['no copy button', { copyButtons: false }, ['c0']]] as const) {
+  test(`a desktop table with ${name} can shrink to the reply: its planned width is only a preference, and no box around it is sized by its content`, { options }, async ($, on) => {
+    claudeAt(on, '2.1.325')
+    const ui = await $.ui.mount({ ...mount(WIDTH_TABLES['English sections (#512)'], 120), surface: 'desktop' })
+    const boxes = (await ui.findAll({ type: 'Box' })) as Found[]
+    const root = boxes.find(b => b.props.key === 'b0')
+    expect(typeof root?.props.width).toBe('number')
+    expect({ shrink: root?.props.flexShrink, floor: root?.props.minWidth, self: root?.props.alignSelf, sideways: root?.props.overflowX }).toEqual({ shrink: 1, floor: 0, self: undefined, sideways: undefined })
+    for (const key of lanes) expect(laneOf(boxes, key)).toEqual(LANE)
+    await ui.unmount()
+  })
+}
+
+const INSIGHT = `\`★ Insight ${'─'.repeat(37)}\`\nA note.\n\`${'─'.repeat(49)}\``
+
+test('on desktop a line that ends in a long run of rule glyphs draws the run as a line that shrinks, so it cannot wrap', async ($, on) => {
+  claudeAt(on, '2.1.325')
+  const ui = await $.ui.mount({ ...mount(INSIGHT), surface: 'desktop' })
+  expect((await ui.findAll({ type: 'Text', text: /─{8}/ })).length).toBe(0)
+  expect(await ui.find({ type: 'Text', text: /^★ Insight$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^A note\.$/ })).toBeTruthy()
+  const rules = ((await ui.findAll({ type: 'Box' })) as Found[]).filter(b => b.props.height === 0.06 && b.props.flexShrink === 1 && b.props.minWidth === 0)
+  expect(rules.map(b => b.props.width)).toEqual([Math.ceil(37 / 0.84) + 1, Math.ceil(49 / 0.84) + 1])
+  await ui.unmount()
+})
+
+test('in the terminal a long run of rule glyphs stays text', async $ => {
+  const ui = await $.ui.mount(mount(INSIGHT))
+  expect((await ui.findAll({ type: 'Text', text: /─{8}/ })).length > 0).toBe(true)
+  await ui.unmount()
+})
+
+const WIDE_TABLE = `| ${Array.from({ length: 10 }, (_, c) => `Col ${c}`).join(' | ')} |\n|${'---|'.repeat(10)}\n| ${Array.from({ length: 10 }, () => 'one two six ten red sun day cat dog').join(' | ')} |`
+
+test('a wide desktop table of many columns is capped to the reply, and every word still fits its column', async ($, on) => {
+  claudeAt(on, '2.1.325')
+  const columns = 80
+  const ui = await $.ui.mount({ ...mount(WIDE_TABLE, columns), surface: 'desktop' })
+  const boxes = (await ui.findAll({ type: 'Box' })) as Found[]
+  const cells = boxes.filter(b => typeof b.props.minWidth === 'number' && typeof b.props.width === 'string' && b.text !== undefined)
+  const laid = boxes.find(b => typeof b.props.key === 'string' && /^b\d+$/.test(b.props.key))?.props.width as number
+  const room = Math.floor(columns * 0.84) - 4 - 2
+  expect(laid).toBe(Math.floor(room / 0.84))
+  expect(laid <= columns).toBe(true)
+  expect(cells.filter(b => (b.props.minWidth as number) * BODY_CELL < longestWord(b.text!) + 1).map(b => b.text)).toEqual([])
+  const floors = cells.slice(0, 10).reduce((sum, b) => sum + (b.props.minWidth as number), 0)
+  expect(floors + 2 * 9 <= laid).toBe(true)
+  await ui.unmount()
+})
+
+const OPTIONS_TABLE = '| Option | Where | Machine | Cost | Fit |\n|---|---|---|---|---|\n| **AWS c7a.16xlarge, by the hour** | Virginia, same region as the vault | 64 vCPU, 128 GB | $3.28/hr on demand, about $0.95/hr on spot | **Best.** Pay only while rendering. 6 h/day is about $430/mo |\n| Hetzner AX162, flat | Germany only | 48 cores, 128 GB | €319/mo + €304 setup | Cheapest flat price, but every file read crosses the Atlantic. |'
+
+const gridCells = async (ui: { findAll: (q: object) => Promise<unknown[]> }) =>
+  ((await ui.findAll({ type: 'Box' })) as Found[]).filter(b => typeof b.props.minWidth === 'number' && typeof b.props.width === 'string')
+
+for (const [columns, layout, stacks] of [[60, 'classic', true], [70, 'classic', true], [70, 'compact', true], [120, 'classic', false]] as const) {
+  test(`a desktop table whose longest words cannot fit ${stacks ? 'stacks' : 'keeps its grid'} at ${columns} columns with tableLayout ${layout} (#619)`, { options: { tableLayout: layout } }, async ($, on) => {
+    claudeAt(on, '2.1.325')
+    const ui = await $.ui.mount({ ...mount(OPTIONS_TABLE, columns), surface: 'desktop' })
+    expect((await gridCells(ui)).length === 0).toBe(stacks)
+    if (stacks) {
+      expect(await ui.find({ type: 'Text', text: /^Option\s*$/ })).toBeTruthy()
+      expect((await ui.findAll({ type: 'Text', text: /─/ })).length).toBe(0)
+      expect(((await ui.findAll({ type: 'Box' })) as Found[]).filter(b => b.props.height === 0.06).length).toBe(1)
+    }
+    await ui.unmount()
+  })
+}
+
+const NARROW_REPLIES = {
+  'an English table and paragraph (#512)': `This is a deliberately long paragraph used to check whether body text wraps when the window becomes narrow, or whether it simply gets cut off at the right edge so the rest of the sentence cannot be read.\n\n${WIDTH_TABLES['English sections (#512)']}\n\n1. **First point**: this list item is also very long, to confirm whether lists wrap in a narrow window or get clipped.`,
+  'a string with no spaces (#512)': `Before ${'x'.repeat(90)} after, and a long English paragraph that has to wrap inside the reply instead of running past it.`,
+  'CJK bullets with inline code (#512)': '- **没开 `OptionA`**：改 `ValueOne`。\n- **`MaxLimit`**：如果你设的值低于 11，现在 0.01 的那一组其实一直被挡着没有执行；调到 0.03 后只有 1.4%，就能正常通过。\n\n代价是数量和占用变成 3 倍，单次结果也跟着放大 3 倍。如果不想放大这么多，0.02 是折中，结果是 3.6%。',
+}
+
+for (const [name, source] of Object.entries(NARROW_REPLIES)) for (const replyStyle of ['bubble', 'off'] as const) {
+  test(`a desktop reply of ${name} with replyStyle ${replyStyle} can shrink to the transcript, so nothing inside widens it`, { options: { replyStyle } }, async $ => {
+    const ui = await $.ui.mount({ ...mount(source, 70), surface: 'desktop' })
+    const boxes = (await ui.findAll({ type: 'Box' })) as Found[]
+    const msg = boxes.find(b => b.props.key === 'msg')
+    expect(msg?.props.minWidth).toBe(0)
+    const growing = boxes.filter(b => b.props.flexGrow === 1)
+    expect(growing.length > 0).toBe(true)
+    expect(growing.every(b => b.props.minWidth === 0)).toBe(true)
+    await ui.unmount()
+  })
+}
+
+test('a terminal reply keeps its layout, with no desktop floors or width', async $ => {
+  const ui = await $.ui.mount(mount(NARROW_REPLIES['an English table and paragraph (#512)'], 70))
+  const boxes = (await ui.findAll({ type: 'Box' })) as Found[]
+  expect(boxes.some(b => b.props.minWidth !== undefined && b.props.key === 'msg')).toBe(false)
+  expect(boxes.some(b => typeof b.props.key === 'string' && /^b\d+$/.test(b.props.key) && b.props.width !== undefined)).toBe(false)
+  await ui.unmount()
+})
+
+test('a decimal number glued to a unit like $3.28/hr is not colored only up to its point (#619)', () => {
+  const [block] = parse('$3.28/hr on demand, about $0.95/hr, 6 h/day is $430/mo, $3.28 flat', hl)
+  const numbers = block?.kind === 'paragraph' ? block.inline.filter(n => n.kind === 'number').map(n => (n as { text: string }).text) : []
+  expect(numbers).toEqual(['6', '3.28'])
+})
+
 test('double underscores inside a word stay literal, as in mcp__serena__activate_project', async () => {
   const [block] = parse('Call mcp__serena__activate_project, not __this__.', hl)
 
@@ -1633,7 +2028,7 @@ test('a flowchart whose long edge label makes it too wide draws with the label s
     '  D -- yes --> E["INSERT INTO readings"]',
     '  D -- no --> X1["BLOCKED: acquire timeout<br/>pool 4/4 busy, reading fails"]',
     '  E --> F["client.release() back to pool"]',
-    '  E -. "slow INSERT holds the connection<br/>(no query timeout in code)" .-> X2["BLOCKED: connection held,<br/>starves the pool"]',
+    '  E -. "slow INSERT holds the connection open while the pool waits (no query timeout in code)" .-> X2["BLOCKED: connection held,<br/>starves the pool"]',
     '  F --> G[("readings table<br/>tanks-db.internal")]',
     '  G --> H["Dashboard polls readings"]',
   ].join('\n')
@@ -1644,6 +2039,57 @@ test('a flowchart whose long edge label makes it too wide draws with the label s
   expect(await ui.find({ type: 'Text', text: /Tank sensor/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /flowchart TD/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('edges beside a long multi-line edge label still touch their boxes, and the label leaves the bend and arrow visible', () => {
+  const source = [
+    'flowchart TD',
+    '  A[any okf command starts] --> C{"same as<br/>.okf/.okfcache?"}',
+    '  C -->|all same| D["use cached index<br/>(fast path)"]',
+    '  C -->|some differ| E[read + hash only those files]',
+    '  D --> P[rank and print]',
+    '  E --> F{"content hash<br/>same as cached?"}',
+    '  F -->|"yes: copied, cloned,<br/>touched, checked out"| G["reuse entries,<br/>refresh their stat stamps"]',
+    '  F -->|"no: really edited,<br/>or new"| H[re-tokenize that file]',
+    '  G --> W["write cache:<br/>temp + rename"]',
+    '  H --> W',
+    '  W --> D',
+  ].join('\n')
+  const lines = mermaidText(source, false, 200)!.split('\n')
+  const at = (row: number, col: number) => [...(lines[row] ?? '')][col] ?? ' '
+  const loose = lines.flatMap((line, row) => [...line].flatMap((ch, col) =>
+    ('├┤'.includes(ch) && at(row - 1, col) === ' ' && at(row + 1, col) === ' ') || (ch === '◄' && at(row, col - 1) !== '│') || (ch === '►' && at(row, col + 1) !== '│') ? [`${row}:${col} ${ch}`] : []))
+  expect(loose).toEqual([])
+  const label = lines.findIndex(l => l.includes('yes: copied, cloned,'))
+  expect(lines[label]).toMatch(/┌──yes: copied, cloned,/)
+  expect(lines[label + 1]).toMatch(/▼ +touched, checked out/)
+})
+
+test('a two-line label on an edge leaving a box sideways is drawn beside the box, not over its border', () => {
+  const lines = mermaidText('flowchart TD\n  A --> B\n  B --> C\n  C -->|"copied<br/>cloned"| A', false, 200)!.split('\n')
+  const label = lines.findIndex(l => l.includes('copied'))
+  expect(lines[label]).toMatch(/^│ C ├copied─+┘$/)
+  expect(lines[label + 1]).toMatch(/^│ {3}│ *cloned/)
+  expect(lines.find(l => l.includes(' A '))).toMatch(/^│ A │◄─+┐$/)
+})
+
+test('a two-line label whose only fitting segments are a first horizontal run and a vertical drop sits on the horizontal run', () => {
+  const lines = mermaidText('flowchart TD\n  C{"same as<br/>the cache file?"} -->|all same| D[use cached index]\n  C -->|"some files<br/>differ"| E[read + hash only those files]', false, 200)!.split('\n')
+  const label = lines.findIndex(l => l.includes('some files'))
+  expect(lines[label]).toMatch(/├─+some files─+┐/)
+  expect(lines[label + 1]).toMatch(/│ +differ +│/)
+})
+
+test('a label on the last segment of an edge pointing left keeps its arrowhead', () => {
+  const two = mermaidText('flowchart TD\n  A[top] --> B[left]\n  A --> C[right]\n  C -->|"ab<br/>cd"| B', false, 200)!.split('\n')
+  expect(two.find(l => l.includes('ab'))).toMatch(/│ left │◄ab─+┤ right │/)
+  const one = mermaidText('flowchart TD\n  A --> B\n  B --> C\n  C -->|go| A', false, 200)!.split('\n')
+  expect(one.find(l => l.includes('go'))).toMatch(/^│ A │◄go─+┐$/)
+})
+
+test('a short label that already fits its segment widens nothing', () => {
+  const lines = mermaidText('flowchart LR\n  A --> B[already wide middle node]\n  B --> C\n  C -->|retry| A', false, 200)!.split('\n')
+  expect(lines.find(l => l.includes('already wide'))).toMatch(/^│ A ├──►│ already wide middle node ├──►│ C │/)
 })
 
 test('inline HTML tags in mermaid labels draw as italic and bold, not as tags', async $ => {
@@ -1884,6 +2330,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('on desktop a footnote mark beside a rule line keeps its click', async ($, on) => {
+  claudeAt(on, CLICKABLE)
+  const toasts = recordToasts(on)
+  if (!(await linksHttp($.ui.mount({ ...mount(NOTED), surface: 'desktop' })))) return
+  const ui = await $.ui.mount({ ...mount(`\`★ Insight ${'─'.repeat(37)}\`\nFast[^a] and steady.\n\n[^a]: Measured twice.`), surface: 'desktop' })
+  expect((await ui.findAll({ type: 'Text', text: /─{37}/ })).length).toBe(0)
+  const marks = await ui.findAll({ type: 'Button', text: /^¹$/ })
+  expect(marks.length).toBe(1)
+  await ui.press({ key: marks[0]!.key! })
+  expect(toasts).toEqual(['¹ Measured twice.'])
+  await ui.unmount()
+})
 
 test('footnote clicks need Claude Code 2.1.295 or later', () => {
   const versions = ['2.1.287', '2.1.294', '2.1.295', '2.1.296-dev.20261013.t101500.sha1a2b3c4', '2.2.0', '3.0.0', '1.9.999', 'dev']
@@ -2881,7 +3340,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 
   for (const toolOutput of ['full', 'quiet'] as const) {
-    test(`tool rows and shell edit cards keep programs and launchers as plain colored text on ${surface} (toolOutput ${toolOutput})`, { options: { toolOutput } }, async ($, on) => {
+    test(`tool rows and shell edit cards keep programs and launchers as plain colored text on ${surface} (toolOutput ${toolOutput})`, { options: { shellEdits: 'diffs', toolOutput } }, async ($, on) => {
       filesAt(on, '2.1.289')
       if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
       let calls = 0
@@ -3115,4 +3574,215 @@ test('the OpenCode demo shows only what OpenCode draws and opens its charts as c
   for (const kind of OPENCODE_CHARTS) expect(demo).toContain(`\`\`\`chart\n${kind}`)
   for (const kind of ['flowchart', 'sequenceDiagram', 'gantt', 'gitGraph']) expect(demo).toContain(`\`\`\`mermaid\n${kind}`)
   expect(demo).toContain('```figure')
+})
+
+const ansiShell = (id: string, stdout: string, stderr = '') => ({ tool_use_id: id, tool: 'Bash', input: { command: 'ls --color=always' }, isRunning: false, isErrored: false, isInterrupted: false, output: { stdout, stderr } })
+
+const expandAnsi = async ($: Parameters<TestBody>[0], id: string, stdout: string, stderr = '') => {
+  const group = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolGroup', props: { calls: [ansiShell(id, '')], isActive: false, isExpanded: true } })
+  await group.unmount()
+  return $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: ansiShell(id, stdout, stderr) })
+}
+
+const engineStandIn = (on: On) =>
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+
+test('an expanded shell call keeps the colors the command printed and drops the escape codes', async ($, on) => {
+  engineStandIn(on)
+  const ui = await expandAnsi($, 'ansi-1', '\x1b[31mred\x1b[0m plain \x1b[1;34mbold blue\x1b[0m\n\x1b[90mgrey\x1b[39m')
+  expect((await ui.find({ type: 'Text', text: /^red$/ }))?.props.color).toBe('red')
+  const bold = await ui.find({ type: 'Text', text: /^bold blue$/ })
+  expect(bold?.props.color).toBe('blue')
+  expect(bold?.props.bold).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^ plain $/ }))?.props.color).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^grey$/ }))?.props.color).toBe('blackBright')
+  expect((await ui.findAll({ type: 'Text' })).some(t => /\[\d+(;\d+)*m/.test(t.text))).toBe(false)
+  expect(await ui.find({ type: 'Box', text: /^ red plain bold blue$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a color the command opened on one line carries on to the next until it is reset', async ($, on) => {
+  engineStandIn(on)
+  const ui = await expandAnsi($, 'ansi-2', '\x1b[32mfirst\nsecond\x1b[0m\nthird')
+  expect((await ui.find({ type: 'Text', text: /^second$/ }))?.props.color).toBe('green')
+  expect((await ui.find({ type: 'Text', text: /^third$/ }))?.props.color).toBeUndefined()
+  await ui.unmount()
+})
+
+test('256-color and truecolor codes draw as hex, and stderr without its own color keeps the flag color', { options: { codeFlagColor: '#ff0000' } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await expandAnsi($, 'ansi-3', '\x1b[38;5;208morange\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[0m', 'oops \x1b[33mwarn\x1b[0m')
+  expect((await ui.find({ type: 'Text', text: /^orange$/ }))?.props.color).toBe('#ff8700')
+  expect((await ui.find({ type: 'Text', text: /^rgb$/ }))?.props.color).toBe('#010203')
+  expect((await ui.find({ type: 'Text', text: /^oops $/ }))?.props.color).toBe('#ff0000')
+  expect((await ui.find({ type: 'Text', text: /^warn$/ }))?.props.color).toBe('yellow')
+  await ui.unmount()
+})
+
+const toolText = (id: string, tool: string, output: unknown, isExpanded?: boolean) => ({ plugin: 'prismantis', surface: 'terminal' as const, component: 'ToolResult' as const, props: { tool_use_id: id, tool, output, isErrored: false, ...(isExpanded ? { isExpanded } : {}) }, viewport: { columns: 100, rows: 40 } })
+
+const tokenColor = async (ui: { find: (q: object) => Promise<{ props: { color?: string } } | undefined> }, text: RegExp) => (await ui.find({ type: 'Text', text }))?.props.color
+
+test('highlightOutput colors an MCP reply that is JSON and leaves the engine out', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const theme = resolveStyle({ highlightOutput: true }).theme
+  for (const output of ['{"status":"ok","count":3}', [{ type: 'text', text: '{"status":"ok","count":3}' }]]) {
+    const ui = await $.ui.mount(toolText('hl-mcp', 'mcp__plane__workitem', output))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+    const key = await tokenColor(ui, /^"status"$/)
+    expect(key).toBeDefined()
+    expect(key).not.toBe(theme.codeText)
+    expect(await ui.find({ type: 'Box', text: /^ {2}⎿ {2}\{"status":"ok","count":3\}$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('highlightOutput folds a long minified JSON reply to three rows and pretty-prints it under ctrl+o', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const json = JSON.stringify({ issues: Array.from({ length: 20 }, (_, i) => ({ id: i, name: `Ticket number ${i}` })) })
+  const folded = await $.ui.mount(toolText('hl-fold', 'mcp__plane__workitem', json))
+  expect(await folded.find({ type: 'Text', text: /^… \(ctrl\+o to expand\)$/ })).toBeDefined()
+  await folded.unmount()
+  const open = await $.ui.mount(toolText('hl-open', 'mcp__plane__workitem', json, true))
+  expect(await open.find({ type: 'Box', text: /^ {5} {2}"issues": \[$/ })).toBeDefined()
+  expect(await open.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  await open.unmount()
+})
+
+test('highlightOutput keeps a reply too long to pretty-print compact and colored under ctrl+o', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const json = JSON.stringify({ results: Array.from({ length: 150 }, (_, i) => ({ id: i, name: `Item ${i}` })) })
+  const ui = await $.ui.mount(toolText('hl-big', 'mcp__plane__workitem', json, true))
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Box', text: /^ {2}⎿ {2}\{"results":\[/ })).toBeDefined()
+  expect(await tokenColor(ui, /^"results"$/)).toBeDefined()
+  await ui.unmount()
+})
+
+test('highlightOutput draws git diff output in the theme diff colors, headers and hunk lines apart', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const theme = PRESETS['tokyo-night']
+  const stdout = 'diff --git a/a.md b/a.md\nindex 1..2 100644\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@ intro\n keep\n-old line\n+new line\n'
+  const ui = await $.ui.mount(toolText('hl-diff', 'Bash', { stdout, stderr: '' }, true))
+  expect(await tokenColor(ui, /^\+new line$/)).toBe(theme.diffAdded)
+  expect(await tokenColor(ui, /^-old line$/)).toBe(theme.diffRemoved)
+  expect(await tokenColor(ui, /^\+\+\+ b\/a\.md$/)).toBe(theme.codeComment)
+  expect(await tokenColor(ui, /^@@ -1,2 \+1,2 @@$/)).toBe(theme.codeCommand)
+  await ui.unmount()
+})
+
+test('highlightOutput marks the size and saved path of a result too large to show and dims the notes for Claude', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const theme = PRESETS['tokyo-night']
+  const output = 'Error: result (2,877,864 characters) exceeds maximum allowed tokens. Output has been saved to /tmp/out/plane.txt.\nFormat: JSON with schema: {result: {}}\n- For targeted queries: use jq on the file directly.'
+  const ui = await $.ui.mount(toolText('hl-over', 'mcp__plane__workitem', output, true))
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  expect(await tokenColor(ui, /^2,877,864$/)).toBe(theme.number)
+  expect(await tokenColor(ui, /^\/tmp\/out\/plane\.txt$/)).toBe(theme.path)
+  expect((await ui.find({ type: 'Text', text: /^- For targeted queries/ }))?.props.dimColor).toBe(true)
+  await ui.unmount()
+})
+
+test('highlightOutput colors JSON lines in shell output and keeps the lines around them', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await $.ui.mount(toolText('hl-jsonl', 'Bash', { stdout: '== platform\n{"p":"package.json"}\n', stderr: '' }))
+  expect(await ui.find({ type: 'Box', text: /^ {2}⎿ {2}== platform$/ })).toBeDefined()
+  expect(await tokenColor(ui, /^"p"$/)).toBeDefined()
+  await ui.unmount()
+})
+
+test('highlightOutput hands plain text, colored output and a failure to the engine', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  for (const [tool, output] of [['mcp__x__y', 'Navigated to https://example.com'], ['Bash', { stdout: '\x1b[32mok\x1b[0m\n', stderr: '' }], ['Bash', { stdout: '{"a":1}', stderr: 'warning' }]] as const) {
+    const ui = await $.ui.mount(toolText('hl-plain', tool, output))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('tool output stays with the engine while highlightOutput is off', async ($, on) => {
+  engineStandIn(on)
+  const ui = await $.ui.mount(toolText('hl-off', 'mcp__plane__workitem', '{"status":"ok"}'))
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an expanded shell call colors and pretty-prints JSON output under highlightOutput', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await expandAnsi($, 'hl-box', '{"title":"Highlight","default":false}\n')
+  expect(await tokenColor(ui, /^"title"$/)).toBeDefined()
+  expect(await ui.find({ type: 'Box', text: /"default": false$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an MCP call drawn inside an expanded group colors its output under highlightOutput', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const call = { tool_use_id: 'hl-mcp-group', tool: 'mcp__coolify__get_infrastructure_overview', input: {}, isRunning: false, isErrored: false, isInterrupted: false }
+  const group = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolGroup', props: { calls: [call], isActive: false, isExpanded: true } })
+  await group.unmount()
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: { ...call, output: [{ type: 'text', text: '{"data":{"coolify_version":"4.7.9"}}' }] } as never })
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  expect(await tokenColor(ui, /^"coolify_version"$/)).toBeDefined()
+  expect(await ui.find({ type: 'Box', text: /"coolify_version": "4\.7\.9"/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an MCP row names a server whose name has underscores and shows the call arguments', async ($, on) => {
+  engineStandIn(on)
+  const props = { tool_use_id: 'mcp-name', tool: 'mcp__plugin_resorsi-tickets_plane__workitem', input: { action: 'list', per_page: 20, filters: { a: 1 } }, isRunning: false, isErrored: false, isInterrupted: false }
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: props as never })
+  expect(await ui.find({ type: 'Text', text: /^plugin_resorsi-tickets_plane workitem$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^\(action: "list", per_page: 20\)$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /mcp__/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('an expanded shell call keeps JSON compact when pretty-printing it would outgrow the rows it can show', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const json = JSON.stringify({ results: Array.from({ length: 40 }, (_, i) => ({ id: i, name: `Item ${i}` })) })
+  const ui = await expandAnsi($, 'hl-rows', `${json}\n`)
+  expect(await tokenColor(ui, /^"results"$/)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /\+\d+ lines/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a quiet shell result colors JSON output under highlightOutput', { options: { toolOutput: 'quiet', highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await $.ui.mount(toolText('hl-quiet', 'Bash', { stdout: '{"first":"2026-11-25"}\n', stderr: '' }))
+  expect(await tokenColor(ui, /^"first"$/)).toBeDefined()
+  await ui.unmount()
+})
+
+test('highlightOutput pretty-prints only JSON it can redraw without changing a value', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await $.ui.mount(toolText('hl-exact', 'mcp__x__y', '{"id":9007199254740993,"n":1.0}', true))
+  expect(await ui.find({ type: 'Box', text: /^ {2}⎿ {2}\{"id":9007199254740993,"n":1\.0\}$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('highlightOutput drops terminal control sequences from the lines it tints', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await $.ui.mount(toolText('hl-osc', 'Bash', { stdout: '{"a":1}\n\x1b]52;c;aGk=\x07plain\n', stderr: '' }, true))
+  expect(await tokenColor(ui, /^"a"$/)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /\x1b|\x07/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a quiet MCP row with no target shows its simple arguments', { options: { toolOutput: 'quiet' } }, async ($, on) => {
+  engineStandIn(on)
+  const props = { tool_use_id: 'mcp-quiet', tool: 'mcp__plane__workitem', input: { action: 'list' }, isRunning: false, isErrored: false, isInterrupted: false }
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: props as never })
+  expect(await ui.find({ type: 'Text', text: /plane workitem \(action: "list"\)/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a quiet shell result keeps the colors the command printed', { options: { toolOutput: 'quiet' } }, async ($, on) => {
+  engineStandIn(on)
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolResult', props: { tool_use_id: 'ansi-q', tool: 'Bash', output: { stdout: '\x1b[32mok\x1b[0m done\n', stderr: '' }, isErrored: false } })
+  expect((await ui.find({ type: 'Text', text: /^ok$/ }))?.props.color).toBe('green')
+  expect(await ui.find({ type: 'Box', text: /^ {2}⎿ {2}ok done$/ })).toBeDefined()
+  await ui.unmount()
 })

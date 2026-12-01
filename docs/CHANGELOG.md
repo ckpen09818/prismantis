@@ -13,6 +13,67 @@ All notable changes to this project are documented here. The format follows [Kee
 - With `bubbleLabels: off`, the `promptSide: left` time and the avatar rows go with the labels; `small` shrinks the left-side `⬤ You` and the agent name's dot too. Claude's bubble keeps the theme accent unless `replyBorderColor` is set.
 - New option `sentImages`: `thumbnail` (the default) draws an image you pasted as a picture in your sent prompt, with a `⤢` button that opens it large in the zoom pane, Esc closes it; `text` keeps the `[Image #N]` tag. The picture comes from the preview you saw before sending, or from the image Claude Code attached when there was none, so it also works over ssh. It needs a terminal that draws images and a PNG of at most 2 MB; anything else stays text.
 
+## [0.51.0] - 2026-11-24
+
+Prismantis works with Code Mode, and desktop tables fit the reply.
+
+### Added
+
+- Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) now works with prismantis on. Each REPL call draws its script as a code card above the tool calls it makes. `scriptStyle` picks the look: `frame` (the default, a rounded box with a copy button), `rail`, `bar` or `chip`. Scripts over 30 lines fold, and the card needs `toolRows` on. Thanks @samhvw8 ([#590](https://github.com/NahumLitvin/prismantis/pull/590)).
+- A line that is a path in a ```` ```text ```` block, or a block with no language, links to its file like a path in inline code. Thanks @Boring206 ([#612](https://github.com/NahumLitvin/prismantis/pull/612)).
+
+### Fixed
+
+- Desktop app: every table column is at least as wide as its longest word draws, so CJK cells and times like `10:15` no longer run into the next column. One wide table or long string no longer pushes the reply bubble past the transcript. Thanks @synkdiver, @huberthsieh, @Rensky, @kojan912-xizhai and @une0516 for the reports ([#607](https://github.com/NahumLitvin/prismantis/pull/607)).
+- Desktop app: a table whose longest words cannot fit a narrow pane draws one card per row instead of clipping its right side. Thanks @grant594codarx for the report ([#626](https://github.com/NahumLitvin/prismantis/pull/626)).
+- A pipe inside a code span, like `` `l:|=*` ``, stays in its table cell instead of splitting the row and dropping a column. Thanks @WzLYVg387U for the report ([#624](https://github.com/NahumLitvin/prismantis/pull/624)).
+- A decimal glued to a unit, like `$3.28/hr` or `1.2M`, no longer has only its whole part in the number color ([#625](https://github.com/NahumLitvin/prismantis/pull/625)).
+- A Windows path with digits in it, like `D:\work\take\v4\v4_intro_第1-2段.mp3`, links whole instead of only up to its parent folder. Thanks @Boring206 ([#614](https://github.com/NahumLitvin/prismantis/pull/614)).
+- A folder path links on slow machines too: a found path is no longer dropped when Claude Code refuses the write for over a second. Thanks @Boring206 ([#613](https://github.com/NahumLitvin/prismantis/pull/613)).
+
+## [0.50.0] - 2026-11-23
+
+Approved plans draw like replies, prompts get a copy button, and tables can draw as a heatmap, a tree or a pivot.
+
+### Added
+
+- `planStyle` (default `off`): `bare` draws an approved plan in the transcript like a reply, with one `⧉ copy plan` button, and `card` puts it in a rounded frame in the rule color. A `plan` fenced block in a reply draws the same way. The approval dialog and results with no plan text keep Claude Code's row. Thanks @buer5 for the idea ([#611](https://github.com/NahumLitvin/prismantis/pull/611)).
+- `promptCopyButtons` (default `false`): a `⧉ copy` button under each of your prompts copies it as typed, pasted text included, without the paste markers. It works in the terminal and the desktop app, in every `promptStyle`, follows `copyButtonStyle` and needs `copyButtons` on. Thanks @zanDobaja for the report ([#609](https://github.com/NahumLitvin/prismantis/pull/609)).
+- `heatTable` (`color` or `bars`, default off): in a table of numbers, each number takes a color by where it sits between its column's lowest and highest, the highest in the accent color and bold. `bars` also puts a block glyph from `▁` to `█` after each number, so size reads without color. Thanks @buer5 ([#586](https://github.com/NahumLitvin/prismantis/pull/586)).
+- `treeTable` (`branch` or `full`, default off): leading columns whose cells repeat in runs draw as a tree, each run labeled once with `├─` and `└─` branches under it. `full` also draws a heavy rule between top-level groups. It wins over `groupTable` on the same table. Thanks @buer5 ([#586](https://github.com/NahumLitvin/prismantis/pull/586)).
+- `pivotTable` (`transpose`, default off): a table of metrics by period swaps rows and columns, so the periods read down the side and fit a narrow terminal better. It adds no totals, so a copied table still copies what was written. Thanks @buer5 ([#586](https://github.com/NahumLitvin/prismantis/pull/586)).
+
+### Changed
+
+- The README fits on a few screens with the current look and links to a page per feature in `docs/` for the details ([#604](https://github.com/NahumLitvin/prismantis/pull/604), [#605](https://github.com/NahumLitvin/prismantis/pull/605)).
+
+### Fixed
+
+- A flowchart whose edges into a node are declared after the node's own outgoing edge, like `C --> D` before `A --> C`, draws instead of falling back to its source. Of 1379 small flowcharts swept, 130 more now draw and none regress. Thanks @bastien-gallay for the report ([#608](https://github.com/NahumLitvin/prismantis/pull/608)).
+- Other mods' hooks on the `Baked for 3s` line run again under prismantis, which still draws its themed line. While a turn waits on background agents, Claude Code's waiting text shows. Thanks @YTsnipers for the report ([#610](https://github.com/NahumLitvin/prismantis/pull/610)).
+
+## [0.49.4] - 2026-11-21
+
+Shell output keeps the colors the command printed.
+
+### Fixed
+
+- A shell call's output keeps the command's own colors and styles, so `ls --color`, git, test runners and linters no longer draw as plain text. The 16 basic colors follow your terminal palette, 256-color and truecolor codes draw as their exact color, and bold, dim, italic, underline, inverse and strikethrough carry over. Thanks @SirFrey ([#596](https://github.com/NahumLitvin/prismantis/pull/596)).
+
+## [0.49.3] - 2026-11-20
+
+Edge labels sit on their own edge, CJK URLs stop at the punctuation, and WSL paths open from fullscreen.
+
+### Added
+
+- A [compatibility page](docs/compatibility.md) puts Claude Code, Codex, OpenCode and Antigravity side by side: who draws a reply, how tables, code and mermaid fare, and what is missing where. Thanks @buer5 ([#591](https://github.com/NahumLitvin/prismantis/pull/591)).
+
+### Fixed
+
+- In a top-down or bottom-up flowchart, an edge label sits on its own edge instead of the bottom border of an unrelated box. Labeled TD and BT charts get 3 rows between ranks; other diagrams keep their spacing. Thanks @bastien-gallay for the report ([#592](https://github.com/NahumLitvin/prismantis/pull/592)).
+- In Chinese and Japanese replies, a bare URL followed by full-width punctuation such as `，`, `。`, `、`, `（` or `」` links only the URL, instead of running on into the sentence after it. Thanks @Boring206 ([#588](https://github.com/NahumLitvin/prismantis/pull/588)).
+- Under WSL in Windows Terminal, Ctrl+clicking a path in fullscreen opens it again, instead of "This link type is currently not supported". Thanks @Boring206 ([#587](https://github.com/NahumLitvin/prismantis/pull/587)).
+
 ## [0.49.2] - 2026-11-19
 
 Too-wide flowcharts squeeze to fit, and a diagram that can't draw says why.

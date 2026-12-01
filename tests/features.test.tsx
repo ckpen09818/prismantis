@@ -9,7 +9,7 @@ import { PRESET_BACKGROUNDS, PRESET_NAMES, PRESETS, SYNTAX } from '../hooks/pres
 import { RANDOM_THEMES, pickTheme, resolveStyle } from '../hooks/theme'
 import { HINT, ISSUE_HINT, KEY_POINT_HINT, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, setupParts, setupSteps, setupText } from '../hooks/help'
 import type { Theme } from '../hooks/theme'
-import { BAND_STEP, BUBBLE_STEP, EDIT_NOTES, PRISM_COLORS, bashEdits, bubbleFill, replyFill, contrast, describeShell, diffLines, diffTint, fullHue, movesTree, onTint, pathLanguage, previewBand, renderDiffCard, tint, wordTint, errorReason, formatDuration, groupSummary, isReadOnlyCall, programsOf, refusalReason, rememberCall, shortTarget, shortenPaths, withoutBashEdits } from '../hooks/render'
+import { BAND_STEP, BUBBLE_STEP, EDIT_NOTES, PRISM_COLORS, bashEdits, bubbleFill, replyFill, contrast, describeShell, diffLines, diffTint, fullHue, movesTree, onTint, pathLanguage, previewBand, renderDiffCard, tint, wordTint, errorReason, formatDuration, groupSummary, oklch, isReadOnlyCall, programsOf, refusalReason, rememberCall, shortTarget, shortenPaths, withoutBashEdits } from '../hooks/render'
 import { columnWidths } from '../hooks/layout'
 import { startSession } from './clipboard-env'
 import { claudeAt } from './claude-version'
@@ -27,6 +27,8 @@ const engine = (on: On) => {
     return <Text>engine</Text>
   })
 }
+
+const turnEngine = (on: On) => on('ui.render', { component: 'TurnDuration' }, () => ({ type: 'engine', ref: 1 }) as never)
 
 const call = (tool: string, input: unknown, id: string) => ({ tool_use_id: id, tool, input, isRunning: false, isErrored: false, isInterrupted: false })
 
@@ -528,7 +530,8 @@ test('turn footer formats durations', async () => {
   expect(formatDuration(3720000)).toBe('1h 2m')
 })
 
-test('turn footer keeps the word and colors the duration', async $ => {
+test('turn footer keeps the word and colors the duration', async ($, on) => {
+  turnEngine(on)
   const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 380000 } })
   expect((await ui.find({ type: 'Text', text: /^6m 20s$/ }))?.props.color).toBe(t.number)
   await ui.unmount()
@@ -559,6 +562,7 @@ test('a row takes the newest matching time recorded before it was first drawn', 
 })
 
 test('clock adds the end time to the turn footer', { options: { clock: '24h' } }, async ($, on) => {
+  turnEngine(on)
   mock.clock(on, { now: local(10, 14, 32) })
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
   await $.turn.complete({ answer: 'done', durationMs: 380000, isAborted: false, turnId: 't1', reason: 'answer' })
@@ -568,16 +572,19 @@ test('clock adds the end time to the turn footer', { options: { clock: '24h' } }
 })
 
 test('clock off, or a turn it never saw, leaves the turn footer as it was', async ($, on) => {
+  turnEngine(on)
   mock.clock(on, { now: local(10, 14, 32) })
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
   await $.turn.complete({ answer: 'done', durationMs: 380000, isAborted: false, turnId: 't1', reason: 'answer' })
   const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 380000 } })
+  expect(await ui.find({ type: 'Text', text: /^6m 20s$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^14:32$/ })).toBeUndefined()
   await ui.unmount()
 })
 
 test('an old turn line that redraws never takes a later end with a close duration', { options: { clock: '24h' } }, async ($, on) => {
   const clock = mock.clock(on, { now: local(10, 14, 0) })
+  turnEngine(on)
   on('turn.complete', async (_$, e) => ({ text: e.answer }))
   const line = (id: string) => $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', requestId: id, props: { word: 'Baked', durationMs: 5000 } })
   const old = await line('old')
@@ -718,6 +725,39 @@ test('no render hint when diagramHints is off', { options: { diagramHints: false
   expect(seen).toHaveLength(1)
   expect((seen[0] ?? []).filter(c => c !== ISSUE_HINT).some(c => c.includes('prismantis'))).toBe(false)
   expect(seen[0] ?? []).not.toContain(FIGURE_HINT)
+})
+
+test('diagramHintsWhen once: the note rides the first prompt and the first after a compaction', { options: { diagramHintsWhen: 'once' } }, async ($, on) => {
+  const seen: (readonly string[] | undefined)[] = []
+  mock.env(on, {})
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] }))
+  on('prompt.submit', (_, e) => {
+    seen.push(e.context)
+    return e.text === 'dropped' ? { drop: 'dropped by another plugin' } : { text: e.text, context: e.context }
+  })
+  await $.prompt.submit({ text: 'dropped', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'one', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'two', wait: false, origin: { kind: 'composer' } })
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'one', toolUses: [] }] })
+  await $.prompt.submit({ text: 'three', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'four', wait: false, origin: { kind: 'composer' } })
+  expect(seen.map(c => (c ?? []).includes(FIGURE_HINT))).toEqual([true, true, false, true, false])
+})
+
+test('diagramHintsWhen once: the note rides the first prompt after a /clear', { options: { diagramHintsWhen: 'once' } }, async ($, on) => {
+  const seen: (readonly string[] | undefined)[] = []
+  mock.env(on, {})
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('prompt.submit', (_, e) => {
+    seen.push(e.context)
+    return { text: e.text, context: e.context }
+  })
+  await $.prompt.submit({ text: 'one', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'two', wait: false, origin: { kind: 'composer' } })
+  await $.session.end({ reason: 'clear', sessionId: 'old', resume: { id: 'old' } })
+  await $.prompt.submit({ text: 'three', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'four', wait: false, origin: { kind: 'composer' } })
+  expect(seen.map(c => (c ?? []).includes(FIGURE_HINT))).toEqual([true, false, true, false])
 })
 
 test('no figure hint when mermaid is off', { options: { mermaid: false } }, async ($, on) => {
@@ -997,6 +1037,18 @@ test('markdown links and bare URLs draw as clickable links', async $ => {
   }
 })
 
+test('a bare URL ends before full-width punctuation, so the Chinese sentence after it stays text', async $ => {
+  const text = '草稿在 https://example.com/a/X1，只有你看得到。也可以看 https://example.com/wiki、https://example.com/b（備份）或「https://example.com/c」。'
+  const ui = await $.ui.mount({ plugin: 'prismantis', component: 'AssistantMessage', props: { text, isFirstOfReply: true }, viewport: { columns: 160, rows: 20 }, surface: 'terminal' })
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual([
+    'https://example.com/a/X1',
+    'https://example.com/wiki',
+    'https://example.com/b',
+    'https://example.com/c',
+  ])
+  await ui.unmount()
+})
+
 const run = (args: string) => ({ command: 'prismantis', args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 120 } })
 
 const transcript = (on: On, messages: { role: 'user' | 'assistant'; text: string }[]) => {
@@ -1271,11 +1323,9 @@ test('mono draws alerts with no color, its label bold', { options: { theme: 'mon
 test('runningDot blink blinks a running tool\'s dot while the call runs and stops after it', { options: { toolStyle: 'classic', runningDot: 'blink' } }, async ($, on) => {
   engine(on)
   const clock = mock.clock(on)
-  let finish = () => {}
-  on('tool.call', () => new Promise(resolve => { finish = () => resolve({ result: 'done' }) }))
-  const running = $.tool.call({ tool: 'Bash', command: 'make test' })
+  const props = { ...call('Bash', { command: 'make test' }, 'b-1'), isRunning: true }
+  const row = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props })
   await clock.settle()
-  const row = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: { ...call('Bash', { command: 'make test' }, 'b-1'), isRunning: true } })
   const dot = async () => (await row.find({ type: 'Text', text: /^[●◌ ]$/ }))?.children?.[0]
   const seen = [await dot()]
   for (let i = 0; i < 3; i++) {
@@ -1283,25 +1333,28 @@ test('runningDot blink blinks a running tool\'s dot while the call runs and stop
     seen.push(await dot())
   }
   expect(seen).toEqual(['●', ' ', '●', ' '])
-  finish()
-  await running
+  const done = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: { ...props, isRunning: false } })
   await clock.advance(500)
   expect(await dot()).toBe('●')
+  await clock.advance(500)
+  expect(await dot()).toBe('●')
+  await done.unmount()
   await row.unmount()
 })
 
 test('runningDot blink stops blinking when a running call is refused or interrupted', { options: { toolStyle: 'classic', runningDot: 'blink' } }, async ($, on) => {
   engine(on)
   const clock = mock.clock(on)
-  on('tool.call', () => Promise.reject(new Error('interrupted')))
-  await $.tool.call({ tool: 'Bash', command: 'make test' }).catch(() => undefined)
+  const props = { ...call('Bash', { command: 'make test' }, 'x-1'), isRunning: true }
+  const row = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props })
+  const cut = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: { ...props, isRunning: false, isInterrupted: true } })
   await clock.advance(500)
-  const row = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: { ...call('Bash', { command: 'make test' }, 'x-1'), isRunning: true } })
   const dot = async () => (await row.find({ type: 'Text', text: /^[●◌ ]$/ }))?.children?.[0]
   const seen = [await dot()]
   await clock.advance(500)
   seen.push(await dot())
   expect(seen).toEqual(['●', '●'])
+  await cut.unmount()
   await row.unmount()
 })
 
@@ -1964,7 +2017,7 @@ test('shell edits read a diff per changed file, the lines of each new file, and 
 })
 
 for (const toolOutput of ['full', 'quiet'] as const) {
-  test(`shell edits draw the same diff card as the Edit tool, one per changed file (toolOutput ${toolOutput})`, { options: { toolOutput } }, async ($, on) => {
+  test(`shell edits draw the same diff card as the Edit tool, one per changed file (toolOutput ${toolOutput})`, { options: { shellEdits: 'diffs', toolOutput } }, async ($, on) => {
     engine(on)
     mock.env(on, { HOME: '/home/demo' })
     on('session.root', () => ({ value: '/home/demo/app' }))
@@ -1989,7 +2042,7 @@ for (const toolOutput of ['full', 'quiet'] as const) {
   })
 }
 
-test('a shell edit with output keeps the engine output, without the engine diff, above the cards', async ($, on) => {
+test('a shell edit with output keeps the engine output, without the engine diff, above the cards', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   const seen: unknown[] = []
   on('ui.render', ($, e) => {
     seen.push(e.props && 'output' in e.props ? e.props.output : undefined)
@@ -2007,7 +2060,7 @@ test('a shell edit with output keeps the engine output, without the engine diff,
   }
 })
 
-test('toolOutput quiet keeps a shell edit diff under the first lines of its output', { options: { toolOutput: 'quiet' } }, async ($, on) => {
+test('toolOutput quiet keeps a shell edit diff under the first lines of its output', { options: { shellEdits: 'diffs', toolOutput: 'quiet' } }, async ($, on) => {
   engine(on)
   const ui = await $.ui.mount(editResult('terminal', 'Bash', bashEdit('patched 2 files')))
   expect(await ui.find({ type: 'Text', text: /^patched 2 files$/ })).toBeDefined()
@@ -2016,7 +2069,7 @@ test('toolOutput quiet keeps a shell edit diff under the first lines of its outp
   await ui.unmount()
 })
 
-test('toolOutput rows keeps a shell edit diff without the output lines above it', { options: { toolOutput: 'rows' } }, async ($, on) => {
+test('toolOutput rows keeps a shell edit diff without the output lines above it', { options: { shellEdits: 'diffs', toolOutput: 'rows' } }, async ($, on) => {
   engine(on)
   const ui = await $.ui.mount(editResult('terminal', 'Bash', bashEdit('patched 2 files')))
   expect(await ui.find({ type: 'Text', text: /^\+2$/ })).toBeDefined()
@@ -2030,7 +2083,7 @@ test('toolOutput rows keeps a shell edit diff without the output lines above it'
   await expanded.unmount()
 })
 
-test('each shell edit card folds on its own', async ($, on) => {
+test('each shell edit card folds on its own', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   engine(on)
   const long = Array.from({ length: 25 }, (_, i) => `+line ${i + 1}`)
   const file = (name: string) => ({ filePath: `/tmp/${name}`, hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 25, lines: long }] })
@@ -2342,7 +2395,7 @@ test('shell edits tell new, removed and renamed files apart from changed ones', 
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`a file a shell command creates shows its first 10 lines as added diff lines under a Created header on ${surface}`, async ($, on) => {
+  test(`a file a shell command creates shows its first 10 lines as added diff lines under a Created header on ${surface}`, { options: { shellEdits: 'diffs' } }, async ($, on) => {
     engine(on)
     inDemoApp(on)
     claudeAt(on, '2.1.295')
@@ -2367,7 +2420,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`a short new file shows whole, and an empty one says so, on ${surface}`, async ($, on) => {
+  test(`a short new file shows whole, and an empty one says so, on ${surface}`, { options: { shellEdits: 'diffs' } }, async ($, on) => {
     engine(on)
     inDemoApp(on)
     claudeAt(on, '2.1.295')
@@ -2380,7 +2433,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`a file a shell command removes is one Deleted line that opens on a click to its removed lines on ${surface}`, async ($, on) => {
+  test(`a file a shell command removes is one Deleted line that opens on a click to its removed lines on ${surface}`, { options: { shellEdits: 'diffs' } }, async ($, on) => {
     engine(on)
     inDemoApp(on)
     claudeAt(on, '2.1.295')
@@ -2402,7 +2455,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`removed lines stay plain in a clickable long diff and in a deleted file's opened lines, as in diff cards, from Claude Code 2.1.295 on ${surface}`, async ($, on) => {
+  test(`removed lines stay plain in a clickable long diff and in a deleted file's opened lines, as in diff cards, from Claude Code 2.1.295 on ${surface}`, { options: { shellEdits: 'diffs' } }, async ($, on) => {
     engine(on)
     inDemoApp(on)
     claudeAt(on, '2.1.295')
@@ -2483,7 +2536,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`a file moved and changed draws as removed and created on ${surface}`, async ($, on) => {
+  test(`a file moved and changed draws as removed and created on ${surface}`, { options: { shellEdits: 'diffs' } }, async ($, on) => {
     engine(on)
     inDemoApp(on)
     const ui = await $.ui.mount(editResult(surface, 'Bash', shellFiles(removedFile('move-me.txt', ['one', 'two']), madeFile('moved.txt', ['one', 'three']))))
@@ -2494,7 +2547,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
-  test(`new and removed files keep a label button before Claude Code 2.1.295 on ${surface}`, async ($, on) => {
+  test(`new and removed files keep a label button before Claude Code 2.1.295 on ${surface}`, { options: { shellEdits: 'diffs' } }, async ($, on) => {
     engine(on)
     inDemoApp(on)
     claudeAt(on, '2.1.294')
@@ -2543,7 +2596,7 @@ for (const name of PRESET_NAMES) {
   })
 }
 
-test('changed files beside new ones still draw as diff cards, notes and all', async ($, on) => {
+test('changed files beside new ones still draw as diff cards, notes and all', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   engine(on)
   inDemoApp(on)
   const ui = await $.ui.mount(editResult('terminal', 'Bash', shellFiles({ filePath: '/home/demo/app/src/app.ts', hunks: patch.structuredPatch }, madeFile('empty.txt', []), removedFile('old.txt', ['x']))))
@@ -2624,18 +2677,43 @@ test('a diff card draws its counts, marks and tints in the theme\'s diff colors'
   }
 })
 
+test('a diff color set in diffAddedColor or diffRemovedColor tints in its own saturation, not the full hue', { options: { diffAddedColor: '#9bd1b6', diffRemovedColor: '#e5a8bd' } }, async ($, on) => {
+  engine(on)
+  for (const color of ['#000000', '#ffffff']) expect(contrast(color, diffTint(color, color, false)!) >= 4.5).toBe(true)
+  expect(diffTint(t.codeText, '#9bd1b6', false)).not.toBe(diffTint(t.codeText, '#9bd1b6'))
+  for (const [text, row] of [['#ffffff', '#000000'], ['#000000', '#ffffff']] as const) {
+    const word = wordTint(text, row, false)!
+    expect(word).not.toBe(row)
+    expect(contrast(text, word) >= 4.5).toBe(true)
+  }
+  for (const color of ['#9bd1b6', '#e5a8bd']) {
+    const [, chroma, hue] = oklch(color)
+    const [, rowChroma, rowHue] = oklch(diffTint(t.codeText, color, false)!)
+    expect([Math.abs(rowChroma - chroma) < 0.01, Math.abs(rowHue - hue) < 0.05]).toEqual([true, true])
+    expect(contrast(t.codeText!, wordTint(t.codeText, color, false)!) >= 4.5).toBe(true)
+  }
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount(editResult(surface, 'Edit', patch))
+    const added = (await ui.find({ type: 'Box', text: /^6 \+ const c = 4$/ }))?.props.backgroundColor
+    const removed = (await ui.find({ type: 'Box', text: /^5 - const b = 2$/ }))?.props.backgroundColor
+    expect([added, removed]).toEqual([diffTint(t.codeText, '#9bd1b6', false), diffTint(t.codeText, '#e5a8bd', false)])
+    expect([contrast(t.codeText!, String(added)) >= 4.5, contrast(t.codeText!, String(removed)) >= 4.5]).toEqual([true, true])
+    await ui.unmount()
+  }
+})
+
 test('diffAddedColor and diffRemovedColor set the diff colors like any other token', { options: { diffAddedColor: '#22c55e', diffRemovedColor: 'red' } }, async ($, on) => {
   engine(on)
   const ui = await $.ui.mount(editResult('terminal', 'Edit', patch))
   expect((await ui.find({ type: 'Text', text: /^\+ $/ }))?.props.color).toBe('#22c55e')
-  expect((await ui.find({ type: 'Box', text: /^6 \+ const c = 4$/ }))?.props.backgroundColor).toBe(diffTint(t.codeText, '#22c55e'))
+  expect((await ui.find({ type: 'Box', text: /^6 \+ const c = 4$/ }))?.props.backgroundColor).toBe(diffTint(t.codeText, '#22c55e', false))
   expect((await ui.find({ type: 'Text', text: /^- $/ }))?.props.color).toBe('red')
   expect((await ui.find({ type: 'Box', text: /^5 - const b = 2$/ }))?.props.backgroundColor).toBeUndefined()
   await ui.unmount()
 })
 
 for (const diffStyle of ['card', 'full', 'marks', 'bar'] as const) {
-  test(`diffStyle ${diffStyle} draws edit and shell edit diffs its way`, { options: { diffStyle } }, async ($, on) => {
+  test(`diffStyle ${diffStyle} draws edit and shell edit diffs its way`, { options: { shellEdits: 'diffs', diffStyle } }, async ($, on) => {
     engine(on)
     const tinted = diffStyle === 'card' || diffStyle === 'full'
     for (const surface of ['terminal', 'desktop'] as const) {
@@ -2666,13 +2744,92 @@ test('an unknown diffStyle draws the card', { options: { diffStyle: 'fancy' } },
   await ui.unmount()
 })
 
+const listed = (more: number, others: unknown[]) => ({ ...bashEdit('', more), bashEditDiff: { ...bashEdit('', more).bashEditDiff, changedFiles: ['/home/demo/app/src/app.ts', '/home/demo/app/NOTES.md', ...others] } })
+
+test('shell edits read the other paths Claude Code says changed, once each, without the files it diffed', () => {
+  expect(bashEdits(listed(3, ['/home/demo/app/a.ts', '/home/demo/app/b.ts', '/home/demo/app/a.ts', 7]))?.others).toEqual(['/home/demo/app/a.ts', '/home/demo/app/b.ts'])
+  expect(bashEdits(bashEdit('', 3))?.others).toEqual([])
+  const moved = shellFiles(removedFile('move-me.txt', ['one']), madeFile('moved.txt', ['one']))
+  expect(bashEdits({ ...moved, bashEditDiff: { ...moved.bashEditDiff, changedFiles: ['/home/demo/app/move-me.txt', '/home/demo/app/moved.txt', '/home/demo/app/c.ts'] } })?.others).toEqual(['/home/demo/app/c.ts'])
+})
+
+for (const toolOutput of ['full', 'quiet'] as const) {
+  test(`shellEdits list draws one line per file a shell command changed (toolOutput ${toolOutput})`, { options: { shellEdits: 'list', toolOutput } }, async ($, on) => {
+    engine(on)
+    mock.env(on, { HOME: '/home/demo' })
+    on('session.root', () => ({ value: '/home/demo/app' }))
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount(editResult(surface, 'Bash', listed(2, ['/home/demo/app/docs/a.md', '/home/demo/app/docs/b.md'])))
+      expect(await ui.find({ type: 'Text', text: /^Updated src\/app\.ts \+2 −1$/ })).toBeDefined()
+      expect((await ui.find({ type: 'Text', text: /^src\/app\.ts$/ }))?.props.color).toBe(t.path)
+      expect((await ui.find({ type: 'Text', text: /^ \+2$/ }))?.props.color).toBe(t.number)
+      expect((await ui.find({ type: 'Text', text: /^ −1$/ }))?.props.color).toBe(t.codeFlag)
+      expect(await ui.find({ type: 'Text', text: /^Created NOTES\.md \(2 lines\)$/ })).toBeDefined()
+      expect((await ui.find({ type: 'Text', text: /^… \+2 files changed$/ }))?.props.dimColor).toBe(true)
+      expect((await ui.find({ type: 'Text', text: /^docs\/a\.md$/ }))?.props.color).toBe(t.path)
+      expect((await ui.find({ type: 'Text', text: /^docs\/b\.md$/ }))?.props.color).toBe(t.path)
+      expect(await ui.find({ type: 'Text', text: /^const c = 4$/ })).toBeUndefined()
+      expect(await ui.find({ type: 'Text', text: /^two$/ })).toBeUndefined()
+      expect(await ui.find({ type: 'Button' })).toBeUndefined()
+      expect((await ui.findAll({ type: 'Box' })).some(b => b.props.borderStyle === 'round')).toBe(false)
+      expect((await ui.findAll({ type: 'Text', text: /^  ⎿  $/ })).length).toBe(1)
+      expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+      await ui.unmount()
+    }
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`shellEdits list draws a deleted file as its Deleted line and a moved one as its Renamed line on ${surface}`, { options: { shellEdits: 'list' } }, async ($, on) => {
+    engine(on)
+    inDemoApp(on)
+    const ui = await $.ui.mount(editResult(surface, 'Bash', shellFiles(removedFile('gone.txt', ['a', 'b', 'c']), removedFile('move-me.txt', ['one', 'two']), madeFile('moved.txt', ['one', 'two']))))
+    expect(await ui.find({ type: 'Text', text: /^Deleted gone\.txt \(3 lines\)$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Renamed move-me\.txt → moved\.txt$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Created / })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^a$/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Button' })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+test('shellEdits list names the first 3 other changed paths, counts the rest, and keeps only the count when Claude Code names none', { options: { shellEdits: 'list' } }, async ($, on) => {
+  engine(on)
+  inDemoApp(on)
+  const ui = await $.ui.mount(editResult('terminal', 'Bash', listed(5, Array.from({ length: 5 }, (_, i) => `/home/demo/app/f${i + 1}.ts`))))
+  expect(await ui.find({ type: 'Text', text: /^… \+5 files changed$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^f3\.ts$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^f4\.ts$/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^… \+2 more$/ }))?.props.dimColor).toBe(true)
+  await ui.unmount()
+  const cut = await $.ui.mount(editResult('terminal', 'Bash', listed(300, Array.from({ length: 4 }, (_, i) => `/home/demo/app/g${i + 1}.ts`))))
+  expect(await cut.find({ type: 'Text', text: /^… \+300 files changed$/ })).toBeDefined()
+  expect(await cut.find({ type: 'Text', text: /^… \+297 more$/ })).toBeDefined()
+  await cut.unmount()
+  const bare = await $.ui.mount(editResult('terminal', 'Bash', bashEdit('', 1)))
+  expect(await bare.find({ type: 'Text', text: /^… \+1 file changed$/ })).toBeDefined()
+  expect(await bare.find({ type: 'Text', text: /^… \+\d+ more$/ })).toBeUndefined()
+  await bare.unmount()
+})
+
+for (const shellEdits of [undefined, 'fancy']) {
+  test(`shellEdits ${shellEdits ?? 'unset'} draws one line per file`, { options: shellEdits ? { shellEdits } : {} }, async ($, on) => {
+    engine(on)
+    inDemoApp(on)
+    const ui = await $.ui.mount(editResult('terminal', 'Bash', bashEdit()))
+    expect(await ui.find({ type: 'Text', text: /^Updated src\/app\.ts \+2 −1$/ })).toBeDefined()
+    expect((await ui.findAll({ type: 'Box' })).some(b => b.props.borderStyle === 'round')).toBe(false)
+    await ui.unmount()
+  })
+}
+
 const twoHunks = [
   { oldStart: 4, newStart: 4, oldLines: 3, newLines: 3, lines: [' const a = 3', '-const b = 4', '+const b = 5', ' const c = 6'] },
   { oldStart: 50, newStart: 50, oldLines: 3, newLines: 3, lines: [' const x = 50', '-const y = 51', '+const y = 52', ' const z = 52'] },
 ]
 
 for (const diffStyle of ['card', 'full', 'marks', 'bar'] as const) {
-  test(`diffStyle ${diffStyle} parts separate hunks with a dim ... row, in edit and shell edit cards`, { options: { diffStyle } }, async ($, on) => {
+  test(`diffStyle ${diffStyle} parts separate hunks with a dim ... row, in edit and shell edit cards`, { options: { shellEdits: 'diffs', diffStyle } }, async ($, on) => {
     engine(on)
     const bash = { stdout: '', stderr: '', interrupted: false, bashEditDiff: { files: [{ filePath: '/tmp/far.ts', hunks: twoHunks }], moreFiles: 0 } }
     for (const surface of ['terminal', 'desktop'] as const) {
@@ -2823,7 +2980,7 @@ test('a diff of a file with no known language draws its lines plain', async ($, 
 })
 
 for (const diffStyle of ['card', 'full', 'marks', 'bar'] as const) {
-  test(`diffStyle ${diffStyle} keeps its tint and marks around highlighted code`, { options: { diffStyle } }, async ($, on) => {
+  test(`diffStyle ${diffStyle} keeps its tint and marks around highlighted code`, { options: { shellEdits: 'diffs', diffStyle } }, async ($, on) => {
     engine(on)
     const tinted = diffStyle === 'card' || diffStyle === 'full'
     for (const surface of ['terminal', 'desktop'] as const) {
@@ -3026,7 +3183,7 @@ test('an opened card of dense lines stays under the engine\'s 20000-node ceiling
   }
 })
 
-test('five opened shell edit cards of dense lines share one node allowance and stay under the ceiling', async ($, on) => {
+test('five opened shell edit cards of dense lines share one node allowance and stay under the ceiling', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   engine(on)
   const short = Array.from({ length: 450 }, (_, i) => `+[${Array.from({ length: 12 }, (_, k) => (i + k) % 10).join(',')}]`)
   const files = Array.from({ length: 5 }, (_, f) => ({ filePath: `/tmp/d${f}.json`, hunks: [{ oldStart: 1, newStart: 1, oldLines: 0, newLines: 450, lines: short }] }))
@@ -3039,7 +3196,7 @@ test('five opened shell edit cards of dense lines share one node allowance and s
   }
 })
 
-test('clickable diff rows, a new file\'s preview, and new and removed files spend the same node allowance and stay under the ceiling', async ($, on) => {
+test('clickable diff rows, a new file\'s preview, and new and removed files spend the same node allowance and stay under the ceiling', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   engine(on)
   claudeAt(on, '2.1.295')
   if (!(await takesTextButtons($))) return
@@ -3078,7 +3235,7 @@ test('an opened new file of long lines past the node allowance keeps each plain 
   }
 })
 
-test('a no-newline marker in a shell edit diff draws harmlessly as its own row', async ($, on) => {
+test('a no-newline marker in a shell edit diff draws harmlessly as its own row', { options: { shellEdits: 'diffs' } }, async ($, on) => {
   engine(on)
   const hunks = [{ oldStart: 1, newStart: 1, oldLines: 1, newLines: 1, lines: ['-old', '\\ No newline at end of file', '+new', '\\ No newline at end of file'] }]
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -3160,7 +3317,7 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
     return { value: e.value }
   })
   const steps = setupSteps(PRESET_NAMES)
-  expect(steps.map(s => s.key)).toEqual(['theme', 'promptStyle', 'promptSide', 'replyStyle', 'tableStyle', 'codeStyle', 'toolOutput', 'diffStyle', 'toolStyle', 'headingStyle', 'tableLayout', 'taskStyle', 'listMarker', 'copyButtonStyle', 'bubbleLabels', 'clock', 'pieStyle', 'statusMatrix', 'testMatrix', 'benchTable', 'schemaTable', 'compareTable', 'apiTable', 'kvTable', 'groupTable', 'desktopColors'])
+  expect(steps.map(s => s.key)).toEqual(['theme', 'promptStyle', 'promptSide', 'replyStyle', 'tableStyle', 'codeStyle', 'toolOutput', 'diffStyle', 'toolStyle', 'headingStyle', 'tableLayout', 'taskStyle', 'listMarker', 'copyButtonStyle', 'bubbleLabels', 'clock', 'pieStyle', 'statusMatrix', 'testMatrix', 'benchTable', 'schemaTable', 'compareTable', 'apiTable', 'kvTable', 'groupTable', 'heatTable', 'treeTable', 'pivotTable', 'desktopColors', 'planStyle', 'scriptStyle', 'shellEdits'])
   for (const step of steps.slice(1)) for (const value of step.options) expect(resolveStyle({ [step.key]: value })[step.key]).toBe(value === 'click' ? 'hover' : value)
   expect(steps[0]!.options).toEqual(PRESET_NAMES)
   expect(steps.find(s => s.key === 'copyButtonStyle')?.note).toContain('`hover` puts a dim ⧉ beside each block instead and shows its buttons only while the pointer is on that ⧉')
@@ -3169,8 +3326,8 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
   expect(setupParts(PRESET_NAMES, 0).head.startsWith('## Setup 1/7: Theme')).toBe(true)
   expect(setupParts(PRESET_NAMES, at('output')).head.startsWith('## Setup 7/7: Tool output')).toBe(true)
   expect(setupParts(PRESET_NAMES, at('output')).tail).not.toContain('Skip with')
-  expect(setupParts(PRESET_NAMES, at('diffs')).head.startsWith('## More styles 1/19: Diffs')).toBe(true)
-  expect(SETUP_ESSENTIALS_DONE).toContain('walks 19 more styles')
+  expect(setupParts(PRESET_NAMES, at('diffs')).head.startsWith('## More styles 1/25: Diffs')).toBe(true)
+  expect(SETUP_ESSENTIALS_DONE).toContain('walks 25 more styles')
   expect((await setupRun($, 'setup')).text).toBe(SETUP_PANE_OPENED)
   expect((await setupRun($, 'setup more')).text).toBe(SETUP_PANE_OPENED)
   expect((await setupRun($, 'setup theme')).text).toBe(setupText(setupParts(PRESET_NAMES, 0)))
@@ -3195,7 +3352,13 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
   expect((await setupRun($, 'setup api-table full')).text).toBe(`API reference set to full.\n\n${after('api-table')}`)
   expect((await setupRun($, 'setup kv-table full')).text).toBe(`Key-value set to full.\n\n${after('kv-table')}`)
   expect((await setupRun($, 'setup group-table count')).text).toBe(`Groups set to count.\n\n${after('group-table')}`)
-  expect((await setupRun($, 'setup desktop match')).text).toBe(`Desktop app colors set to match.\n\n${SETUP_DONE}`)
+  expect((await setupRun($, 'setup heat-table bars')).text).toBe(`Heatmap set to bars.\n\n${after('heat-table')}`)
+  expect((await setupRun($, 'setup tree-table branch')).text).toBe(`Tree set to branch.\n\n${after('tree-table')}`)
+  expect((await setupRun($, 'setup pivot-table transpose')).text).toBe(`Pivot set to transpose.\n\n${after('pivot-table')}`)
+  expect((await setupRun($, 'setup desktop match')).text).toBe(`Desktop app colors set to match.\n\n${after('desktop')}`)
+  expect((await setupRun($, 'setup plans card')).text).toBe(`Plans set to card.\n\n${after('plans')}`)
+  expect((await setupRun($, 'setup scripts chip')).text).toBe(`Code Mode scripts set to chip.\n\n${after('scripts')}`)
+  expect((await setupRun($, 'setup shell-edits list')).text).toBe(`Shell command edits set to list.\n\n${SETUP_DONE}`)
   expect(writes).toEqual([
     { key: 'prismantis.theme', value: 'nord' },
     { key: 'prismantis.promptStyle', value: 'bar' },
@@ -3218,13 +3381,19 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
     { key: 'prismantis.apiTable', value: 'full' },
     { key: 'prismantis.kvTable', value: 'full' },
     { key: 'prismantis.groupTable', value: 'count' },
+    { key: 'prismantis.heatTable', value: 'bars' },
+    { key: 'prismantis.treeTable', value: 'branch' },
+    { key: 'prismantis.pivotTable', value: 'transpose' },
     { key: 'prismantis.desktopColors', value: 'match' },
+    { key: 'prismantis.planStyle', value: 'card' },
+    { key: 'prismantis.scriptStyle', value: 'chip' },
+    { key: 'prismantis.shellEdits', value: 'list' },
   ])
   expect((await setupRun($, 'setup tasks')).text).toBe(setupText(setupParts(PRESET_NAMES, at('tasks'))))
   expect((await setupRun($, 'setup table-layout')).text).toBe(setupText(setupParts(PRESET_NAMES, at('table-layout'))))
   expect((await setupRun($, 'setup tables 9')).text?.startsWith('Unknown tables pick "9".')).toBe(true)
   expect((await setupRun($, 'setup colors')).text?.startsWith('Unknown setup step "colors".')).toBe(true)
-  expect(writes).toHaveLength(22)
+  expect(writes).toHaveLength(28)
   expect(setupText(setupParts(PRESET_NAMES, at('tools')))).toContain('`tree-bold` or `classic`')
 })
 
@@ -3275,17 +3444,17 @@ test('/prismantis setup opens a pane in the terminal: arrows move through the st
   expect(await pane.find({ type: 'Text', text: /^\d+\. nord/ })).toBeTruthy()
   expect(await pane.find({ type: 'Text', text: /^\d+\. catppuccin-mocha/ })).toBeUndefined()
   const names = setupSteps(PRESET_NAMES).map(step => step.name)
-  const heading = (name: string) => new RegExp(names.indexOf(name) < 7 ? `Setup ${names.indexOf(name) + 1}/7: ` : `More styles ${names.indexOf(name) - 6}/19: `)
-  const picks = [['theme', 'nord'], ['prompts', 'bar'], ['side', 'left'], ['replies', 'solid'], ['tables', 'grid'], ['code', 'framed'], ['output', 'quiet'], ['diffs', 'bar'], ['tools', 'tree-bold'], ['headings', 'uppercase'], ['table-layout', 'auto'], ['tasks', 'progress'], ['lists', 'dash'], ['copy', 'hover'], ['labels', 'small'], ['clock', '24h'], ['pies', 'bars'], ['status-matrix', 'color'], ['test-report', 'report'], ['bench-table', 'trend'], ['schema-table', 'full'], ['compare-table', 'full'], ['api-table', 'full'], ['kv-table', 'full'], ['group-table', 'count'], ['desktop', 'match']] as const
+  const heading = (name: string) => new RegExp(names.indexOf(name) < 7 ? `Setup ${names.indexOf(name) + 1}/7: ` : `More styles ${names.indexOf(name) - 6}/25: `)
+  const picks = [['theme', 'nord'], ['prompts', 'bar'], ['side', 'left'], ['replies', 'solid'], ['tables', 'grid'], ['code', 'framed'], ['output', 'quiet'], ['diffs', 'bar'], ['tools', 'tree-bold'], ['headings', 'uppercase'], ['table-layout', 'auto'], ['tasks', 'progress'], ['lists', 'dash'], ['copy', 'hover'], ['labels', 'small'], ['clock', '24h'], ['pies', 'bars'], ['status-matrix', 'color'], ['test-report', 'report'], ['bench-table', 'trend'], ['schema-table', 'full'], ['compare-table', 'full'], ['api-table', 'full'], ['kv-table', 'full'], ['group-table', 'count'], ['heat-table', 'bars'], ['tree-table', 'branch'], ['pivot-table', 'transpose'], ['desktop', 'match'], ['plans', 'card'], ['scripts', 'chip'], ['shell-edits', 'list']] as const
   for (const [step, value] of picks) {
     await pane.press({ key: `nav:${names.indexOf(step)}` })
     expect(await pane.find({ type: 'Text', text: heading(step) })).toBeTruthy()
     await pane.press({ key: `pick:${step}:${value}` })
     expect(await pane.find({ type: 'Text', text: heading(step) })).toBeTruthy()
   }
-  expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.promptStyle=bar', 'prismantis.promptSide=left', 'prismantis.replyStyle=solid', 'prismantis.tableStyle=grid', 'prismantis.codeStyle=framed', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.toolStyle=tree-bold', 'prismantis.headingStyle=uppercase', 'prismantis.tableLayout=auto', 'prismantis.taskStyle=progress', 'prismantis.listMarker=dash', 'prismantis.copyButtonStyle=hover', 'prismantis.bubbleLabels=small', 'prismantis.clock=24h', 'prismantis.pieStyle=bars', 'prismantis.statusMatrix=color', 'prismantis.testMatrix=report', 'prismantis.benchTable=trend', 'prismantis.schemaTable=full', 'prismantis.compareTable=full', 'prismantis.apiTable=full', 'prismantis.kvTable=full', 'prismantis.groupTable=count', 'prismantis.desktopColors=match'])
+  expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.promptStyle=bar', 'prismantis.promptSide=left', 'prismantis.replyStyle=solid', 'prismantis.tableStyle=grid', 'prismantis.codeStyle=framed', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.toolStyle=tree-bold', 'prismantis.headingStyle=uppercase', 'prismantis.tableLayout=auto', 'prismantis.taskStyle=progress', 'prismantis.listMarker=dash', 'prismantis.copyButtonStyle=hover', 'prismantis.bubbleLabels=small', 'prismantis.clock=24h', 'prismantis.pieStyle=bars', 'prismantis.statusMatrix=color', 'prismantis.testMatrix=report', 'prismantis.benchTable=trend', 'prismantis.schemaTable=full', 'prismantis.compareTable=full', 'prismantis.apiTable=full', 'prismantis.kvTable=full', 'prismantis.groupTable=count', 'prismantis.heatTable=bars', 'prismantis.treeTable=branch', 'prismantis.pivotTable=transpose', 'prismantis.desktopColors=match', 'prismantis.planStyle=card', 'prismantis.scriptStyle=chip', 'prismantis.shellEdits=list'])
   expect(panes).toEqual(['open prismantis-setup'])
-  expect(toasts.at(-1)).toBe('Desktop app colors set to match.')
+  expect(toasts.at(-1)).toBe('Shell command edits set to list.')
   await pane.unmount()
 })
 
@@ -3566,6 +3735,11 @@ expect((await status.findAll({ type: 'Text', text: /^✓$/ })).filter(n => n.pro
   expect((await diffs.findAll({ type: 'Box' })).filter(b => b.props.backgroundColor)).toHaveLength(8)
   expect(await diffs.findAll({ type: 'Text', text: /^▌ $/ })).toHaveLength(4)
   await diffs.unmount()
+  const shell = await mount(step('shell-edits'))
+  expect(await shell.findAll({ type: 'Text', text: /^Updated src\/config\.ts \+1 −1$/ })).toHaveLength(1)
+  expect(await shell.findAll({ type: 'Text', text: /^tests\/config\.test\.ts$/ })).toHaveLength(1)
+  expect(await shell.findAll({ type: 'Text', text: /^ {2}retries: 5,$/ })).toHaveLength(1)
+  await shell.unmount()
   const code = await mount(step('code'))
   expect(await code.findAll({ type: 'Text', text: /const retries = 3/ })).toHaveLength(4)
   expect((await code.findAll({ type: 'Box' })).filter(b => b.props.borderStyle === 'round')).toHaveLength(2)
@@ -3669,7 +3843,6 @@ test('message redraws read the session root once, not on every redraw', async ($
 test('a reply header follows the session root once a tool ran or a prompt was sent', async ($, on) => {
   let root = '/Users/me/.openclaw/workspace-rin'
   on('session.root', () => ({ value: root }))
-  on('tool.call', () => ({ result: 'ok', text: 'ok' }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   const head = async () => {
     const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'AssistantMessage', props: { text: 'hello', isFirstOfReply: true }, viewport: { columns: 100, rows: 40 } })
@@ -3679,7 +3852,8 @@ test('a reply header follows the session root once a tool ran or a prompt was se
   }
   expect(await head()).toBe('⬤  Rin')
   root = '/Users/me/work/app'
-  await $.tool.call({ tool: 'Read', file_path: '/Users/me/work/app/a.ts' })
+  const row = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: call('Read', { file_path: '/Users/me/work/app/a.ts' }, 'root-1') })
+  await row.unmount()
   expect(await head()).toBe('⬤  Claude')
   root = '/Users/me/.openclaw/workspace-rin'
   await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
@@ -3709,6 +3883,28 @@ test('a narrow pane adds its width to the render hint, a wide one does not', asy
 test('copyButtonStyle click is hover with no popup, set from the setup page', async () => {
   expect(resolveStyle({ copyButtonStyle: 'click' })).toMatchObject({ copyButtonStyle: 'hover', copyPopup: false })
   expect(resolveStyle({ copyButtonStyle: 'hover' })).toMatchObject({ copyButtonStyle: 'hover', copyPopup: true })
+})
+
+test('once sends only the changed pane hint and clears it when the pane widens', { options: { diagramHintsWhen: 'once', issueHint: false } }, async ($, on) => {
+  const seen: (readonly string[] | undefined)[] = []
+  mock.env(on, {})
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  on('prompt.submit', (_, e) => {
+    seen.push(e.context)
+    return { text: e.text, context: e.context }
+  })
+  for (const columns of [120, 70, 70, 80, 120, 120]) {
+    const reply = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'AssistantMessage', props: { text: 'hi', isFirstOfReply: true }, viewport: { columns, rows: 40 } })
+    await reply.unmount()
+    await $.prompt.submit({ text: 'draw it', wait: false, origin: { kind: 'composer' } })
+  }
+  expect(seen.map(notes => notes?.length ?? 0)).toEqual([2, 1, 0, 1, 1, 0])
+  expect(seen[1]?.[0]).toContain('70 columns')
+  expect(seen[3]?.[0]).toContain('80 columns')
+  expect(seen[4]?.[0]).toContain('wide again')
 })
 
 test('in the ctrl+o transcript a shell row keeps its colored command and leaves the output to the engine, so it draws once', async ($, on) => {
@@ -3753,4 +3949,112 @@ test('in the ctrl+o transcript a non-shell row still goes to the engine whole', 
   })
   expect(await row.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
   await row.unmount()
+})
+
+test('turn footer lets another mod below it add to the line', async ($, on) => {
+  on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
+    const { Box, Text } = $.ui.resolve(e)
+    return <Box>{await next(e)}<Text>{' · ctx 12%'}</Text></Box>
+  })
+  turnEngine(on)
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 380000 } })
+  expect(await ui.find({ type: 'Text', text: /ctx 12%/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^6m 20s$/ }))?.props.color).toBe(t.number)
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('turn footer passes the chain row through when it holds no engine line', async ($, on) => {
+  on('ui.render', { component: 'TurnDuration' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>other mod only</Text>
+  })
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 380000 } })
+  expect(await ui.find({ type: 'Text', text: /^other mod only$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^6m 20s$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('turn footer leaves the waiting line to the engine', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>Waiting for 1 background agent to finish</Text>
+  })
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'TurnDuration', props: { word: 'Baked', durationMs: 29000, waitingFor: { agents: [{ id: 'a', agentType: 'general-purpose' }], workflows: 0 } } })
+  expect(await ui.find({ type: 'Text', text: /Waiting for 1 background agent/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const PLAN = '## Plan: retry failed uploads\n\n| File | Change |\n|:--|:--|\n| src/upload.ts | retry 3 times |\n\n```ts\nconst retries = 3\n```\n\n```mermaid\nflowchart LR\n    U[Upload] --> D[Done]\n```'
+const planResult = (surface: 'terminal' | 'desktop', output: unknown) => ({ plugin: 'prismantis', surface, component: 'ToolResult' as const, props: { tool_use_id: `plan-${surface}`, tool: 'ExitPlanMode', output, isErrored: false }, viewport: { columns: 100, rows: 40 } })
+
+test('planStyle off leaves the approved plan to Claude Code', async ($, on) => {
+  engine(on)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount(planResult(surface, { plan: PLAN, isAgent: false, filePath: '/home/me/.claude/plans/retry.md' }))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+for (const planStyle of ['bare', 'card'] as const) {
+  test(`planStyle ${planStyle} draws the approved plan like a reply under its header, with one copy plan button`, { options: { planStyle } }, async ($, on) => {
+    engine(on)
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount(planResult(surface, { plan: PLAN, isAgent: false, filePath: '/home/me/.claude/plans/retry.md' }))
+      expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+      expect(await ui.find({ type: 'Text', text: /^Approved Claude's plan$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Plan saved to: .*retry\.md · \/plan to edit$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /src\/upload\.ts/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /── plan/ })).toBeUndefined()
+      expect((await ui.findAll({ type: 'Button' })).filter(b => b.props.label === '⧉ copy plan')).toHaveLength(1)
+      const framed = (await ui.findAll({ type: 'Box' })).filter(b => b.props.borderStyle === 'round' && b.props.rowGap === 1)
+      expect(framed).toHaveLength(planStyle === 'card' ? 1 : 0)
+      await ui.unmount()
+    }
+  })
+}
+
+for (const options of [{ planStyle: 'bare', toolOutput: 'rows' }, { planStyle: 'card', toolRows: false }] as Record<string, string | boolean>[]) {
+  test(`planStyle draws the plan with ${JSON.stringify(options)}`, { options }, async ($, on) => {
+    engine(on)
+    const ui = await $.ui.mount(planResult('terminal', { plan: PLAN, isAgent: false }))
+    expect(await ui.find({ type: 'Text', text: /^Approved Claude's plan$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Plan saved to/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /src\/upload\.ts/ })).toBeDefined()
+  })
+}
+
+test('planStyle draws the whole plan in the ctrl+o view with toolOutput quiet', { options: { planStyle: 'bare', toolOutput: 'quiet' } }, async ($, on) => {
+  engine(on)
+  const view = planResult('terminal', { plan: PLAN, isAgent: false })
+  const ui = await $.ui.mount({ ...view, props: { ...view.props, isExpanded: true } })
+  expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Approved Claude's plan$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /src\/upload\.ts/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /const retries = 3/ })).toBeDefined()
+})
+
+test('planStyle leaves a plan result with no plan text, as before 2.1.311, to Claude Code', { options: { planStyle: 'card' } }, async ($, on) => {
+  engine(on)
+  for (const output of [{ isAgent: false }, { plan: null, isAgent: false }, { plan: PLAN, isAgent: false, awaitingLeaderApproval: true }, 'Exited plan mode']) {
+    const ui = await $.ui.mount(planResult('terminal', output))
+    expect(await ui.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+const planReply = { plugin: 'prismantis', surface: 'terminal' as const, component: 'AssistantMessage' as const, props: { text: `\`\`\`\`plan\n${PLAN}\n\`\`\`\``, isFirstOfReply: true }, viewport: { columns: 100, rows: 40 } }
+
+test('a plan block in a reply stays code with planStyle off', async $ => {
+  const ui = await $.ui.mount(planReply)
+  expect(await ui.find({ type: 'Text', text: /── plan/ })).toBeDefined()
+})
+
+test('planStyle card draws a plan block in a reply as a framed plan with its table', { options: { planStyle: 'card' } }, async $ => {
+  const ui = await $.ui.mount(planReply)
+  expect(await ui.find({ type: 'Text', text: /── plan/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /src\/upload\.ts/ })).toBeDefined()
+  expect((await ui.findAll({ type: 'Box' })).some(b => b.props.borderStyle === 'round' && b.props.rowGap === 1)).toBe(true)
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.props.label === '⧉ copy plan')).toBe(true)
 })
