@@ -47,6 +47,16 @@ test('escaped pipes stay inside a cell', async () => {
   expect(t.rows[0]?.length).toBe(2)
 })
 
+test('a pipe inside a code span stays inside its cell', async () => {
+  const [t] = parse('| 写法 | 作用 |\n|---|---|\n| `l:|=*` | 左端补 `*` |\n| ``a|`b`` | x \\| `y\\|z` |\n| `open | c |', { numbers: false, paths: false })
+  if (t?.kind !== 'table') throw new Error('not a table')
+  expect(t.rows.map(r => r.map(c => c.map(n => ('text' in n ? n.text : '')).join('')))).toEqual([
+    ['l:|=*', '左端补 *'],
+    ['a|`b', 'x | y|z'],
+    ['`open', 'c'],
+  ])
+})
+
 test('a separator shorter than the header pads align to the header columns', async () => {
   const [t] = parse('| a | b | c |\n|:---|---:|\n| x | y |', { numbers: false, paths: false })
   if (t?.kind !== 'table') throw new Error('not a table')
@@ -405,7 +415,8 @@ for (const surface of SURFACES) test(`copyButtonStyle hover gives every block wi
   const tree = (await ui.drawn()) as DrawnNode
   const marks = withParents(tree).filter(({ node }) => node.type === 'Text' && shownText(node) === '⧉')
   expect(marks).toHaveLength(7)
-  for (const { node } of marks) expect(node.props?.dimColor).toBe(true)
+  const inked = (parent?: DrawnNode) => surface === 'desktop' && !parent?.hover?.scope?.endsWith(':reply')
+  for (const { node, parent } of marks) expect(inked(parent) ? typeof node.props?.color : node.props?.dimColor).toBe(inked(parent) ? 'string' : true)
   const blocks = marks.map(({ parent }) => parent!).filter(box => !box.hover?.scope?.endsWith(':reply'))
   expect(blocks).toHaveLength(6)
   for (const box of blocks) expect({ scoped: box.hover?.scope !== undefined, flows: inFlow(box) }).toEqual({ scoped: true, flows: true })
@@ -1093,13 +1104,11 @@ for (const surface of ['terminal', 'desktop', 'vscode'] as const) test(`a list i
   await ui.unmount()
 })
 
-test('desktop columns ask for no more than their planned width, so long words break as in the terminal', async $ => {
+test('a desktop table whose long words cannot fit their columns stacks each row instead of clipping', async $ => {
   const table = '| a | b | c |\n|---|---|---|\n| src/components/navigation/sidebar.tsx | tests/integration/checkout.test.ts | docs/records/001-architecture-overview.md |'
   const ui = await $.ui.mount({ ...draw(table), surface: 'desktop', viewport: { columns: 40, rows: 20 } })
-  const headers = ['a', 'b', 'c'].map(async name => (await ui.findAll({ type: 'Box' })).find(b => b.text === name && typeof b.props.width === 'string'))
-  const minimums = (await Promise.all(headers)).map(b => b?.props.minWidth as number)
-  expect(minimums.every(n => typeof n === 'number')).toBe(true)
-  expect(minimums.reduce((sum, n) => sum + n, 0)).toBeLessThanOrEqual(36)
+  expect((await ui.findAll({ type: 'Box' })).filter(b => typeof b.props.width === 'string' && typeof b.props.minWidth === 'number')).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: /^a\s*$/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -1172,11 +1181,21 @@ test('a tinted translation is drawn in its color', async $ => {
 
 const CODE = '```ts\nconst a = 1\n```'
 
-for (const surface of SURFACES) test(`copyButtonStyle dim, the default, draws a copy button dim on ${surface}`, async $ => {
+for (const [surface, replyStyle] of [['terminal', 'auto'], ['terminal', 'off'], ['desktop', 'off']] as const) test(`copyButtonStyle dim, the default, draws a copy button dim on ${surface} with replyStyle ${replyStyle}`, { options: { replyStyle } }, async $ => {
   const ui = await $.ui.mount({ ...draw(CODE), surface })
   const button = await ui.find({ key: 'copy0' })
   expect(button?.props.plain).toBe(true)
   expect(button?.props.dimColor).toBe(true)
+  expect(button?.props.label).toBe('⧉ copy')
+  await ui.unmount()
+})
+
+test('copyButtonStyle dim on a desktop reply with its own fill draws a primary button, the one style the app keeps readable on a mod-drawn card', async $ => {
+  const ui = await $.ui.mount({ ...draw(CODE), surface: 'desktop' })
+  const button = await ui.find({ key: 'copy0' })
+  expect(button?.props.variant).toBe('primary')
+  expect(button?.props.plain).toBe(undefined)
+  expect(button?.props.dimColor).toBe(undefined)
   expect(button?.props.label).toBe('⧉ copy')
   await ui.unmount()
 })
@@ -1750,5 +1769,183 @@ test('groupTable stays off stacked tables', { options: { groupTable: 'merge', ta
   const t = PRESETS['catppuccin-mocha']
   const ui = await $.ui.mount({ ...draw(GROUPED), surface: 'terminal' })
   expect((await ui.findAll({ type: 'Text' })).filter(n => n.props.color === t.accent)).toHaveLength(0)
+  await ui.unmount()
+})
+
+const HEAT = [
+  '| Region | Requests | p99 |',
+  '|:-------|---------:|----:|',
+  '| us-east | 1200 | 84 ms |',
+  '| us-west | 900 | 91 ms |',
+  '| eu-west | 640 | 120 ms |',
+  '| ap-south | 480 | 132 ms |',
+  '| sa-east | 96 | 140 ms |',
+].join('\n')
+
+for (const surface of ['terminal', 'desktop'] as const) test(`heatTable ${surface} colors each column from its own lowest to its highest`, { options: { heatTable: 'color' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ink = surface === 'desktop' ? t.codeText : undefined
+  const ui = await $.ui.mount({ ...draw(HEAT), surface })
+  expect(await ui.find({ type: 'Text', text: /^1200$/ })).toMatchObject({ props: { color: t.accent, bold: true } })
+  expect(await ui.find({ type: 'Text', text: /^640$/ })).toMatchObject({ props: { color: t.number } })
+  expect((await ui.find({ type: 'Text', text: /^96$/ }))?.props.color).toBe(ink)
+  expect((await ui.find({ type: 'Text', text: /^84 ms$/ }))?.props.color).toBe(ink)
+  expect(await ui.find({ type: 'Text', text: /^132 ms$/ })).toMatchObject({ props: { color: t.accent, bold: true } })
+  await ui.unmount()
+})
+
+test('heatTable bars adds one block by the same four steps', { options: { heatTable: 'bars' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(HEAT), surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^1200█$/ }))?.props.color).toBe(t.accent)
+  expect((await ui.find({ type: 'Text', text: /^900▆$/ }))?.props.color).toBe(t.accent)
+  expect((await ui.find({ type: 'Text', text: /^640▄$/ }))?.props.color).toBe(t.number)
+  expect((await ui.find({ type: 'Text', text: /^96▁$/ }))?.props.color).toBeUndefined()
+  await ui.unmount()
+})
+
+test('heatTable leaves a column whose values are all equal as written', { options: { heatTable: 'color' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw('| Host | CPU | Memory |\n|:-----|----:|-------:|\n| aa | 50 | 512 |\n| bb | 50 | 256 |'), surface: 'terminal' })
+  expect((await ui.findAll({ type: 'Text', text: /^50$/ })).filter(n => n.props.color === t.number)).toHaveLength(2)
+  expect((await ui.find({ type: 'Text', text: /^512$/ }))?.props.color).toBe(t.accent)
+  expect((await ui.find({ type: 'Text', text: /^256$/ }))?.props.color).toBeUndefined()
+  await ui.unmount()
+})
+
+test('heatTable off keeps tables as written', { options: { heatTable: 'off' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(HEAT), surface: 'terminal' })
+  expect((await ui.findAll({ type: 'Text', text: /^1200$/ })).filter(n => n.props.color === t.number)).toHaveLength(1)
+  expect((await ui.find({ type: 'Text', text: /^1200$/ }))?.props.bold).toBeUndefined()
+  await ui.unmount()
+})
+
+test('heatTable gives a bench cell to benchTable', { options: { heatTable: 'color', benchTable: 'color' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(BENCH), surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /^-10%$/ }))?.props.color).toBe(t.diffAdded)
+  expect((await ui.find({ type: 'Text', text: /^\+14%$/ }))?.props.color).toBe(t.diffRemoved)
+  await ui.unmount()
+})
+
+const TREE = [
+  '| Area | Service | Task |',
+  '|:-----|:--------|:-----|',
+  '| core | api | boot |',
+  '| core | api | sync |',
+  '| core | worker | draw |',
+  '| web | ui | paint |',
+  '| web | ui | route |',
+].join('\n')
+
+test('treeTable branch labels every run once and prefixes the rows under it', { options: { treeTable: 'branch' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect((await ui.findAll({ type: 'Text', text: /^core$/ })).filter(n => n.props.color === t.accent)).toHaveLength(1)
+  expect((await ui.findAll({ type: 'Text', text: /^web$/ })).filter(n => n.props.color === t.accent)).toHaveLength(1)
+  expect((await ui.findAll({ type: 'Text', text: /^├─ api$/ })).filter(n => n.props.color === t.accent)).toHaveLength(1)
+  expect((await ui.findAll({ type: 'Text', text: /^└─ worker$/ })).filter(n => n.props.color === t.accent)).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /^│  └─ sync$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^   └─ route$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('treeTable draws no guide under the last child of a group', { options: { treeTable: 'branch' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw('| Area | Service | Task |\n|:-----|:--------|:-----|\n| core | api | boot |\n| core | worker | a |\n| core | worker | b |\n| core | worker | c |\n| web | ui | d |'), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^   ├─ b$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^│  ├─ b$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('treeTable full draws a heavy rule where one top-level group ends and the next begins', { options: { treeTable: 'full' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect(await ui.findAll({ type: 'Text', text: /^╞[═╪]+╡$/ })).toHaveLength(2)
+  expect(await ui.find({ type: 'Text', text: /^├─ api$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('treeTable branch draws no heavy rules beyond the header', { options: { treeTable: 'branch' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect(await ui.findAll({ type: 'Text', text: /^╞[═╪]+╡$/ })).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('treeTable off keeps tables as written', { options: { treeTable: 'off' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^├─ api$/ })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Text', text: /^api$/ })).length).toBeGreaterThan(0)
+  await ui.unmount()
+})
+
+test('a column of numbers never nests', { options: { treeTable: 'branch' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw('| Step | Name |\n|-----:|:-----|\n| 1 | load |\n| 1 | parse |\n| 2 | draw |\n| 2 | paint |'), surface: 'terminal' })
+  expect((await ui.findAll({ type: 'Text' })).filter(n => n.props.color === t.accent)).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('treeTable stays off stacked tables', { options: { treeTable: 'branch', tableLayout: 'stacked' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^├─ api$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('treeTable wins over groupTable on the same table', { options: { treeTable: 'branch', groupTable: 'count' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^core \(3\)$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^├─ api$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('treeTable draws a table with no status column while statusMatrix groups', { options: { treeTable: 'branch', statusMatrix: 'group' } }, async $ => {
+  const ui = await $.ui.mount({ ...draw(TREE), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^├─ api$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const PIVOT = [
+  '| Metric | Q1 | Q2 | Q3 | Q4 |',
+  '|:-------|----:|----:|----:|----:|',
+  '| Revenue | 120 | 148 | 162 | 190 |',
+  '| Cost | 80 | 96 | 101 | 118 |',
+  '| Margin | 40 | 52 | 61 | 72 |',
+].join('\n')
+
+const TALL = ['| Metric | Q1 | Q2 |', '|:-------|----:|----:|', '| Revenue | 120 | 148 |', '| Cost | 80 | 96 |', '| Margin | 40 | 52 |'].join('\n')
+
+test('pivotTable transpose swaps the rows and the columns', { options: { pivotTable: 'transpose' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(PIVOT), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Revenue$/ })).toMatchObject({ props: { color: t.tableHeader, bold: true } })
+  expect((await ui.find({ type: 'Text', text: /^Q1$/ }))?.props.bold).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^Q1$/ }))?.props.color).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^120$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^148$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Metric$/ })).toMatchObject({ props: { color: t.tableHeader } })
+  await ui.unmount()
+})
+
+test('pivotTable off keeps tables as written', { options: { pivotTable: 'off' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(PIVOT), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Metric$/ })).toMatchObject({ props: { color: t.tableHeader } })
+  expect((await ui.find({ type: 'Text', text: /^Revenue$/ }))?.props.color).not.toBe(t.tableHeader)
+  await ui.unmount()
+})
+
+test('pivotTable leaves a table with as many rows as data columns as written', { options: { pivotTable: 'transpose' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(TALL), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Q1$/ })).toMatchObject({ props: { color: t.tableHeader } })
+  expect((await ui.find({ type: 'Text', text: /^Revenue$/ }))?.props.color).not.toBe(t.tableHeader)
+  await ui.unmount()
+})
+
+test('pivotTable leaves a table of words as written', { options: { pivotTable: 'transpose' } }, async $ => {
+  const t = PRESETS['catppuccin-mocha']
+  const ui = await $.ui.mount({ ...draw(TABLE), surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^Service$/ })).toMatchObject({ props: { color: t.tableHeader } })
+  expect(await ui.find({ type: 'Text', text: /^api-gateway$/ })).toBeDefined()
   await ui.unmount()
 })

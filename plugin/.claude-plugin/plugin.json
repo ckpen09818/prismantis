@@ -1,6 +1,6 @@
 {
   "name": "prismantis",
-  "version": "0.49.2",
+  "version": "0.51.0",
   "description": "Colorful, themeable rendering for Claude Code replies: tables, headings, code, numbers, paths and links.",
   "author": {
     "name": "Nahum Litvin",
@@ -156,6 +156,27 @@
       "default": "off",
       "options": ["full", "count", "merge", "off"]
     },
+    "heatTable": {
+      "type": "string",
+      "title": "Heatmap table",
+      "description": "How a table of numbers draws. off (the default) keeps tables as written. color reads every numeric column and draws each number by where it sits between that column's lowest and highest: the lowest in the table's text color, then the number color, then the accent color, the highest in the accent color and bold. bars adds one block glyph after each number, ▁, ▄, ▆ or █ by the same four steps. A column whose values are all equal stays as written, and a cell another table look already colored keeps that color.",
+      "default": "off",
+      "options": ["color", "bars", "off"]
+    },
+    "treeTable": {
+      "type": "string",
+      "title": "Tree table",
+      "description": "How a table that nests its rows draws: a first column whose cells repeat in runs, like a column of areas beside a column of services. off (the default) keeps tables as written. branch labels each run once in the accent color and prefixes the rows under it with ├─ or └─, the last row of a run taking the corner; when the next column repeats too it merges the same way and carries one │ per continuing parent before its branch, so three levels draw as a tree. full also draws a heavy rule where one top-level group ends and the next begins. A column of numbers never nests, a table already grouped by statusMatrix keeps its status grouping, and stacked tables stay as they are.",
+      "default": "off",
+      "options": ["full", "branch", "off"]
+    },
+    "pivotTable": {
+      "type": "string",
+      "title": "Pivot table",
+      "description": "How a table of metrics and periods draws. off (the default) keeps tables as written. transpose swaps its rows and columns: a table with a first column of metric labels, a header of period labels and at least 60% numbers draws with the periods as rows and the metrics as columns. It adds no totals and no averages, so a table copied as markdown keeps exactly what was written.",
+      "default": "off",
+      "options": ["transpose", "off"]
+    },
     "promptStyle": {
       "type": "string",
       "title": "Your prompt style",
@@ -218,6 +239,13 @@
       "default": "checks",
       "options": ["checks", "ticks", "box", "progress"]
     },
+    "planStyle": {
+      "type": "string",
+      "title": "Plan style",
+      "description": "How an approved plan from plan mode draws in the transcript, and a ```plan block in any reply. off: Claude Code's own plain text, as today. bare: drawn like a reply, with tables, code and mermaid, and a copy plan button. card: the same inside a rounded frame, so a plan stands apart from replies.",
+      "default": "off",
+      "options": ["off", "bare", "card"]
+    },
     "listMarker": {
       "type": "string",
       "title": "List bullets",
@@ -260,6 +288,12 @@
       "title": "Highlight paths",
       "description": "Color file paths like ~/src/app.ts or /var/log.",
       "default": true
+    },
+    "highlightOutput": {
+      "type": "boolean",
+      "title": "Highlight tool output",
+      "description": "Color tool results that are JSON, JSON lines or a diff, like MCP replies and jq or git diff output, pretty-print minified JSON when expanded with ctrl+o, and mark the size and saved file of a result too large to show. Needs toolRows on.",
+      "default": false
     },
     "fullPaths": {
       "type": "boolean",
@@ -420,13 +454,13 @@
     "diffAddedColor": {
       "type": "string",
       "title": "Diff added",
-      "description": "Color for added diff lines: their + marks and count, and in hex the tint behind them, mixed into black or white so code text stays at 4.5:1. Hex, rgb(), ansi256() or a name. Empty uses the theme's green.",
+      "description": "Color for added diff lines: their + marks and count, and in hex the tint behind them, the same hue and chroma made darker or lighter so code text stays at 4.5:1. Hex, rgb(), ansi256() or a name. Empty uses the theme's green.",
       "default": ""
     },
     "diffRemovedColor": {
       "type": "string",
       "title": "Diff removed",
-      "description": "Color for removed diff lines: their - marks and count, and in hex the tint behind them, mixed into black or white so code text stays at 4.5:1. Hex, rgb(), ansi256() or a name. Empty uses the theme's red.",
+      "description": "Color for removed diff lines: their - marks and count, and in hex the tint behind them, the same hue and chroma made darker or lighter so code text stays at 4.5:1. Hex, rgb(), ansi256() or a name. Empty uses the theme's red.",
       "default": ""
     },
     "promptFillColor": {
@@ -502,6 +536,13 @@
       "default": "card",
       "options": ["card", "full", "marks", "bar"]
     },
+    "shellEdits": {
+      "type": "string",
+      "title": "Shell command edits",
+      "description": "How the files a shell command changed (sed -i, a script, git merge) show under it. list: one line per file, like Claude Code's own summary of a big change: Updated <path> +N −M, Created, Deleted or Renamed, then up to 3 more changed paths. diffs: one diff card per file, as an edit draws.",
+      "default": "list",
+      "options": ["list", "diffs"]
+    },
     "codeStyle": {
       "type": "string",
       "title": "Code block style",
@@ -509,12 +550,26 @@
       "default": "plain",
       "options": ["plain", "framed", "filled", "card"]
     },
+    "scriptStyle": {
+      "type": "string",
+      "title": "Code Mode script style",
+      "description": "How a Code Mode script draws above the tool calls it makes. frame: a rounded box with Code · N lines in its top border and the copy button at its top right. rail: a colored ▌ before every line on a background. bar: a filled Code · N lines strip that says whether the script is running, done or failed, over the code on a background. chip: one line with the first line of code, which opens the whole script on a click. Needs toolRows on.",
+      "default": "frame",
+      "options": ["frame", "rail", "bar", "chip"]
+    },
     "pieStyle": {
       "type": "string",
       "title": "Pie style",
       "description": "How mermaid pie charts draw. round: a circle with a legend, a smooth picture in kitty and Ghostty (not under tmux) and text elsewhere, falling back to bars in ascii mode, with more slices than the theme has distinct colors (mono always) or in a narrow terminal. bars: one bar per slice, largest first, with its share.",
       "default": "round",
       "options": ["round", "bars"]
+    },
+    "imageSize": {
+      "type": "string",
+      "title": "Image size",
+      "description": "The tallest a Markdown image on a line of its own draws in kitty and Ghostty, never wider than the terminal. small: 20 rows. medium: 40 rows. large: 60 rows.",
+      "default": "small",
+      "options": ["small", "medium", "large"]
     },
     "mermaid": {
       "type": "boolean",
@@ -554,6 +609,12 @@
       "description": "Put a copy button on each heading that copies its section as markdown: every block under it up to the next heading of the same or a higher level. A heading whose section is empty, or is one block that has its own button, gets none. Needs copyButtons on.",
       "default": false
     },
+    "promptCopyButtons": {
+      "type": "boolean",
+      "title": "Copy buttons on your prompts",
+      "description": "Put a ⧉ copy under each of your prompts that copies it as you typed it, pasted text included. Needs copyButtons on.",
+      "default": false
+    },
     "issueHint": {
       "type": "boolean",
       "title": "Issue hint",
@@ -571,6 +632,13 @@
       "title": "Diagram hints",
       "description": "Attach a short note, read by the model and never shown, to each prompt you type or another plugin sends, saying tables, code, mermaid diagrams, charts and figures render here, and LaTeX formulas when the renderer runs. About 630 tokens per prompt (about 275 for the main part, about 360 for figures), about 80 more with LaTeX. Off when mermaid is off.",
       "default": true
+    },
+    "diagramHintsWhen": {
+      "type": "string",
+      "title": "Diagram hints: when",
+      "description": "When the diagram hints note goes with a prompt. every: each prompt you type or another plugin sends (about 630 tokens each). once: static hints on the first prompt and after compaction or /clear. Later prompts report changes to narrow pane width and LaTeX availability.",
+      "default": "every",
+      "options": ["every", "once"]
     },
     "latex": {
       "type": "boolean",

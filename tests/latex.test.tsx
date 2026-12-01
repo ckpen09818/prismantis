@@ -124,6 +124,15 @@ test('display math still draws as an image when file links are on', async ($, on
   await ui.unmount()
 })
 
+test('display math in an approved plan draws as an image', { options: { planStyle: 'card' } }, async ($, on) => {
+  mock.env(on, KITTY)
+  const clock = mock.clock(on)
+  ratex(on)
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolResult', props: { tool_use_id: 'plan-math', tool: 'ExitPlanMode', output: { plan: REPLY, isAgent: false }, isErrored: false }, viewport: { columns: 120, rows: 40 } })
+  await clock.settle()
+  expect((await ui.find({ type: 'Image' }))?.props.alt).toBe('\\int_0^1 x^2\\,dx')
+})
+
 test('a math fence draws as an image too', async ($, on) => {
   mock.env(on, KITTY)
   const clock = mock.clock(on)
@@ -181,7 +190,7 @@ test('the prompt hint says display math renders when the renderer works', async 
   expect(seen[0]?.some(c => c.includes('$$') && c.includes('LaTeX'))).toBe(true)
 })
 
-test('a prompt sent while the renderer check is still running is not held up and carries no LaTeX hint', async ($, on) => {
+test('a prompt sent while the renderer check is still running is not held up and carries the LaTeX hint once the renderer is ready', { options: { diagramHintsWhen: 'once' } }, async ($, on) => {
   mock.env(on, KITTY)
   const clock = mock.clock(on)
   let release = () => {}
@@ -197,6 +206,11 @@ test('a prompt sent while the renderer check is still running is not held up and
   expect(seen[0]?.some(c => c.includes('$$'))).toBe(false)
   release()
   await clock.settle()
+  await $.prompt.submit({ text: 'again', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'once more', wait: false, origin: { kind: 'composer' } })
+  expect(seen[1]).toHaveLength(1)
+  expect(seen[1]?.[0]).toContain('LaTeX')
+  expect(seen[2] ?? []).toHaveLength(0)
 })
 
 test('a formula still draws as an image when the engine refuses its first store write mid-render', async ($, on) => {

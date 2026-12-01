@@ -10,6 +10,9 @@ import type { CompareTable } from './compare-table'
 import type { ApiTable } from './api-table'
 import type { KvTable } from './kv-table'
 import type { GroupTable } from './group-table'
+import type { HeatTable } from './heat-table'
+import type { TreeTable } from './tree-table'
+import type { PivotTable } from './pivot-table'
 import type { StatusMatrix } from './status'
 import type { Shape, Terminal } from './rtl'
 import { TERMINALS } from './rtl'
@@ -28,6 +31,7 @@ export type Clock = 'off' | '24h' | '12h'
 
 export type Style = {
   theme: Theme
+  ownColors?: readonly string[]
   background?: string
   desktopColors: DesktopColors
   headingStyle: 'bold' | 'underline' | 'uppercase' | 'banner'
@@ -41,6 +45,9 @@ export type Style = {
   apiTable: ApiTable
   kvTable: KvTable
   groupTable: GroupTable
+  heatTable: HeatTable
+  treeTable: TreeTable
+  pivotTable: PivotTable
   taskStyle: 'checks' | 'ticks' | 'box' | 'progress'
   listMarker: 'dots' | 'dash'
   promptStyle: 'bubble' | 'framed' | 'wide' | 'bar' | 'chevron' | 'off'
@@ -58,11 +65,16 @@ export type Style = {
   noteKey?: string
   pressPreview?: boolean
   diffStyle: 'card' | 'full' | 'marks' | 'bar'
+  shellEdits: 'list' | 'diffs'
   codeStyle: 'plain' | 'framed' | 'filled' | 'card'
+  planStyle: 'off' | 'bare' | 'card'
+  scriptStyle: 'frame' | 'rail' | 'bar' | 'chip'
   pieStyle: 'round' | 'bars'
+  imageRows: number
   highlightNumbers: boolean
   surfaces?: RenderSurface[]
   highlightPaths: boolean
+  highlightOutput: boolean
   fullPaths: boolean
   mermaid: boolean
   mermaidAscii: boolean
@@ -71,6 +83,7 @@ export type Style = {
   copyButtonStyle: 'dim' | 'inline' | 'hover'
   textCopyButtons: boolean
   sectionCopyButtons: boolean
+  promptCopyButtons: boolean
   htmlCopy: ClipboardBackend | null
   images: boolean
   nativeCode?: boolean
@@ -86,6 +99,7 @@ export type Style = {
   hyperlinks: boolean
   found?: ReadonlySet<string>
   diagramHints: boolean
+  diagramHintsWhen: 'every' | 'once'
   issueHint: boolean
   keyPointHint: boolean
   rtl: 'auto' | Terminal | 'off'
@@ -130,6 +144,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
 
   return {
     theme: { ...base, ...fromFields },
+    ownColors: Object.keys(fromFields),
     ...(PRESET_BACKGROUNDS[preset] ? { background: PRESET_BACKGROUNDS[preset] } : {}),
     desktopColors: pick(options.desktopColors, ['off', 'match'] as const, 'off'),
     headingStyle: pick(options.headingStyle, ['bold', 'underline', 'uppercase', 'banner'] as const, 'banner'),
@@ -143,6 +158,9 @@ export const resolveStyle = (options: PluginOptions): Style => {
     apiTable: pick(options.apiTable, ['full', 'verbs', 'auth', 'off'] as const, 'off'),
     kvTable: pick(options.kvTable, ['full', 'sources', 'overrides', 'off'] as const, 'off'),
     groupTable: pick(options.groupTable, ['full', 'count', 'merge', 'off'] as const, 'off'),
+    heatTable: pick(options.heatTable, ['color', 'bars', 'off'] as const, 'off'),
+    treeTable: pick(options.treeTable, ['full', 'branch', 'off'] as const, 'off'),
+    pivotTable: pick(options.pivotTable, ['transpose', 'off'] as const, 'off'),
     taskStyle: pick(options.taskStyle, ['checks', 'ticks', 'box', 'progress'] as const, 'checks'),
     listMarker: pick(options.listMarker, ['dots', 'dash'] as const, 'dots'),
     promptStyle: pick(options.promptStyle, ['bubble', 'framed', 'wide', 'bar', 'chevron', 'off'] as const, 'bubble'),
@@ -154,11 +172,16 @@ export const resolveStyle = (options: PluginOptions): Style => {
     runningDot: pick(options.runningDot, ['ring', 'blink'] as const, 'ring'),
     unreadPrompts: options.unreadPrompts === true,
     diffStyle: pick(options.diffStyle, ['card', 'full', 'marks', 'bar'] as const, 'card'),
+    shellEdits: pick(options.shellEdits, ['list', 'diffs'] as const, 'list'),
     codeStyle: pick(options.codeStyle, ['plain', 'framed', 'filled', 'card'] as const, 'plain'),
+    planStyle: pick(options.planStyle, ['off', 'bare', 'card'] as const, 'off'),
+    scriptStyle: pick(options.scriptStyle, ['frame', 'rail', 'bar', 'chip'] as const, 'frame'),
     pieStyle: pick(options.pieStyle, ['round', 'bars'] as const, 'round'),
+    imageRows: { small: 20, medium: 40, large: 60 }[pick(options.imageSize, ['small', 'medium', 'large'] as const, 'small')],
     highlightNumbers: options.highlightNumbers !== false,
     surfaces: surfacesOf(options.surfaces),
     highlightPaths: options.highlightPaths !== false,
+    highlightOutput: options.highlightOutput === true,
     fullPaths: options.fullPaths === true,
     mermaid: options.mermaid !== false,
     mermaidAscii: options.mermaidAscii === true,
@@ -167,6 +190,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     copyButtonStyle: pick(options.copyButtonStyle, ['dim', 'inline', 'hover'] as const, 'dim'),
     textCopyButtons: options.textCopyButtons !== false,
     sectionCopyButtons: options.sectionCopyButtons === true,
+    promptCopyButtons: options.promptCopyButtons === true,
     htmlCopy: null,
     images: false,
     httpLinks: false,
@@ -176,6 +200,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     pathLinks: false,
     hyperlinks: false,
     diagramHints: options.diagramHints !== false && options.mermaid !== false,
+    diagramHintsWhen: pick(options.diagramHintsWhen, ['every', 'once'] as const, 'every'),
     issueHint: options.issueHint !== false,
     keyPointHint: options.keyPointHint === true,
     rtl,

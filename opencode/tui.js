@@ -61,6 +61,9 @@ var FIGURE_ROLES = ["accent", "warn", "ok", "note", "dim", "strong"];
 var ROLE_MARKUP = new RegExp(`\\{(?:${FIGURE_ROLES.join("|")}):([^{}]*)\\}`, "g");
 var PATH = /(?<![\p{L}\p{M}\p{N}_/.:])((?:~|\.{1,2})?\/[\p{L}\p{M}\p{N}_.@+-]+(?:\/[\p{L}\p{M}\p{N}_.@+-]*)*)/gu;
 var WHOLE_PATH = new RegExp(`^(?:${PATH.source})$`, PATH.flags.replace("g", ""));
+var PART = String.raw`[\p{L}\p{N}_@+-]+`;
+var NAME = String.raw`\.?${PART}(?:\.${PART})*`;
+var DRIVE_PATH = new RegExp(String.raw`[A-Za-z]:[\\/](?:${NAME}[\\/])*(?:${NAME})?`, "gu");
 var NAMED = {
   amp: "&",
   AMP: "&",
@@ -154,9 +157,7 @@ var takesHttpLinks = releaseFrom(HTTP_LINKS_FROM);
 var takesEditorLinks = releaseFrom(EDITOR_LINKS_FROM);
 var takesClickableMarks = releaseFrom(CLICKABLE_MARKS_FROM);
 var takesMonoText = releaseFrom(MONO_TEXT_FROM);
-var PART = String.raw`[\p{L}\p{N}_@+-]+`;
-var NAME = String.raw`\.?${PART}(?:\.${PART})*`;
-var LOOSE_PATH = new RegExp(String.raw`(?<![\p{L}\p{N}_/\\.:~@+-])(?:[A-Za-z]:[\\/](?:${NAME}[\\/])*(?:${NAME})?|${NAME}(?:\/${NAME})*\/(?:${NAME})?|${PART}(?:\.${PART})+)(?![\p{L}\p{N}_/\\@+-]|\.[\p{L}\p{N}])`, "gu");
+var LOOSE_PATH = new RegExp(String.raw`(?<![\p{L}\p{N}_/\\.:~@+-])(?:${DRIVE_PATH.source}|${NAME}(?:\/${NAME})*\/(?:${NAME})?|${PART}(?:\.${PART})+)(?![\p{L}\p{N}_/\\@+-]|\.[\p{L}\p{N}])`, "gu");
 var KEPT_CHARS = 1e6;
 var keptTotals = /* @__PURE__ */ new WeakMap();
 var keptChars = (cache) => {
@@ -3100,8 +3101,8 @@ function offsetDrawingForSubgraphs(graph) {
   }
 }
 function createMapping(graph) {
-  let dir = graph.config.graphDirection, highestPositionPerLevel = new Array(1e4).fill(0), nodesFound = /* @__PURE__ */ new Set(), initialRoots = [];
-  for (let node of graph.nodes) {
+  let dir = graph.config.graphDirection, highestPositionPerLevel = new Array(1e4).fill(0), nodesFound = /* @__PURE__ */ new Set(), initialRoots = [], targets = new Set(graph.edges.map((e) => e.to));
+  for (let node of [...graph.nodes].sort((a, b) => Number(targets.has(a)) - Number(targets.has(b)))) {
     nodesFound.has(node.name) || initialRoots.push(node), nodesFound.add(node.name);
     for (let child of getChildren(graph, node))
       nodesFound.add(child.name);
@@ -4608,6 +4609,8 @@ var labelBars = (art2, source) => {
   return grid.map((row) => row.join("").trimEnd()).join("\n").replace(/^\n/, "");
 };
 var SIDEWAYS = /^(\s*(?:flowchart|graph)[ \t]+)(LR|RL)\b/;
+var LABELED_EDGE = /\|[^|\n]+\||(?<![-.=])(?:--|==|-\.)[ \t]*[^-.=>\s]/;
+var rowsBetween = (source) => /^\s*(?:flowchart|graph)\b/.test(source) && !SIDEWAYS.test(source) && LABELED_EDGE.test(source) ? 3 : 1;
 var kindOf = (source) => source.replace(/^(\s*%%[^\n]*\n)+/, "").trim().split(/[\s:]/)[0] ?? "";
 var OWN = {
   pie: pieText,
@@ -4692,7 +4695,7 @@ var draw = (source, ascii, columns, gap = 3) => {
   return remember(textCache, key, () => {
     try {
       if (isChart) setChartSize(size.width, size.height);
-      const art2 = renderMermaidAscii(prepared(padded), { useAscii: ascii, colorMode: "none", paddingX: gap, paddingY: 1 }).replace(/[ \t]+$/gm, "").trimEnd().replace(/▶/g, "\u25BA").replace(/◀/g, "\u25C4");
+      const art2 = renderMermaidAscii(prepared(padded), { useAscii: ascii, colorMode: "none", paddingX: gap, paddingY: rowsBetween(padded) }).replace(/[ \t]+$/gm, "").trimEnd().replace(/▶/g, "\u25BA").replace(/◀/g, "\u25C4");
       return unshield((isChart ? labelBars(art2, padded) : art2.split("\n").filter((l) => !/^[\s│|]*$/.test(l)).join("\n")).replaceAll(PAD, ""));
     } catch {
       return null;
