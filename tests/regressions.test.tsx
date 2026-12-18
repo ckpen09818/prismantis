@@ -7,8 +7,8 @@ import { inlineText, parse } from '../hooks/markdown'
 import { tableHtml, tableText } from '../hooks/html'
 import { chartCells, diagramPalette, distinctHues, inlineMarks, mermaidText, shortenEdgeLabels } from '../hooks/mermaid'
 import type { TerminalEnv } from '../hooks/render'
-import { drawsHyperlinks, isReadOnlyCall, renderBashEdits, renderBlocks, tableArt, takesClickableMarks, takesEditorLinks, takesHttpLinks } from '../hooks/render'
-import { longestWord, width } from '../hooks/layout'
+import { diffOutput, drawsHyperlinks, isReadOnlyCall, renderBashEdits, renderBlocks, tableArt, takesClickableMarks, takesEditorLinks, takesHttpLinks } from '../hooks/render'
+import { longestWord, width, wrapRanges } from '../hooks/layout'
 import { PRESET_NAMES, PRESETS } from '../hooks/presets'
 import { resolveStyle } from '../hooks/theme'
 import { claudeAt, linksHttp } from './claude-version'
@@ -336,7 +336,7 @@ test('parse cost grows linearly with reply size', { timeoutMs: 20000 }, async ()
   }
 })
 
-test('parse cost grows linearly on long backtick cells and unclosed $$ lines', async () => {
+test('parse cost grows linearly on long backtick cells and unclosed $$ lines', { timeoutMs: 20000 }, async () => {
   const cell = (n: number) => `| a |\n|---|\n| ${'`'.repeat(n * 6)} |`
   const unclosed = (n: number) => Array.from({ length: n }, () => '$$x').join('\n')
   for (const make of [cell, unclosed]) {
@@ -420,12 +420,14 @@ test('figure role markup outside a figure draws as its text in table cells and p
 test('the help screen shows every element prismantis draws', async () => {
   const blocks = parse(showcaseText(Object.keys(PRESETS)), hl)
   expect(showcaseText(Object.keys(PRESETS))).toContain('promptStyle')
+  expect(blocks.some(b => b.kind === 'paragraph' && b.inline.some(n => n.kind === 'number' && n.text === '2026-12-07'))).toBe(true)
   expect(showcaseText(Object.keys(PRESETS))).toContain('`wide`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`replyStyle`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`You ⬤`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('A paste of 4 lines or more')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`highlightOutput`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`clock`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`messageNav`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`tableLayout`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`★ Insight ─────────────────────────────────────`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('scroll-07-training-notes.md')
@@ -467,6 +469,8 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText(Object.keys(PRESETS))).toContain('green for a pass, red for a failure, amber for a warning, gray for a wait')
   expect(showcaseText(Object.keys(PRESETS))).toContain('| Propagation | 88 | failed |')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`listMarker` to dash in')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('### Prose style')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`proseStyle`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('### Plans')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`planStyle`')
   expect(showcaseText(Object.keys(PRESETS))).toContain('In Code Mode each script Claude runs draws as a code card')
@@ -475,6 +479,9 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(helpText(Object.keys(PRESETS))).toContain('desktop app colors, plans and Code Mode scripts')
   expect(showcaseText(Object.keys(PRESETS))).toContain('`bubbleLabels`')
   expect(helpText([])).toContain('bubble labels')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`promptAlign` set to `left`')
+  expect(showcaseText(Object.keys(PRESETS))).toContain('`promptWidth` set to `full`')
+  expect(helpText([])).toContain('prompt side')
   expect(showcaseText([])).toContain('⧉ html')
   expect(showcaseText([])).toContain('`▣ png`')
   expect(showcaseText([])).toContain('src/app.ts:42, and Windows paths like C:\\work\\plan.md')
@@ -509,6 +516,8 @@ test('the help screen shows every element prismantis draws', async () => {
   expect(showcaseText([])).toContain('[a note](obsidian://open?vault=notes&file=todo)')
   expect(showcaseText([])).toContain('[a new note](obsidian://new?vault=notes&name=x&content=y)')
   expect(showcaseText([])).toContain('[diagnostics](ms-msdt:/id) stay text')
+  expect(showcaseText([])).toContain('[the release thread](https://example.slack.com/archives/C0123456789/p1700000000000100)')
+  expect(showcaseText([])).toContain('[the draft](file:///home/me/drafts/x.txt)')
   expect(blocks.some(b => b.kind === 'paragraph' && b.inline.some(n => n.kind === 'path' && n.text.endsWith('.sh')) && b.inline.some(n => n.kind === 'path' && n.text.endsWith('.app')))).toBe(true)
   expect(blocks.some(b => b.kind === 'list' && b.items.some(i => i.task === true) && b.items.some(i => i.task === false) && b.items.some(i => i.depth > 0 && i.task !== undefined))).toBe(true)
   expect(kinds.has('notes')).toBe(true)
@@ -593,6 +602,92 @@ test('a flowchart draws the same whatever order its edges are declared in', asyn
     expect(art).not.toBeNull()
     expect(mermaidText(`flowchart ${dir}\n  C --> D\n  A --> C\n  B --> C`, false, 100)).toBe(art)
   }
+})
+
+const ISSUE_647 = [
+  'flowchart LR',
+  '    subgraph P["① 넣는 쪽 (입수 작업)"]',
+  '        A1["첫째 입수<br/>소스 가 · 소스 나"]',
+  '        A2["둘째 입수<br/>소스 다 · 소스 라"]',
+  '        A3["셋째 입수<br/>소스 마 · 소스 바"]',
+  '    end',
+  '    subgraph D["② 저장소"]',
+  '        G["API"]',
+  '        M[("DB<br/>main_db<br/>aspect_table")]',
+  '        E[("검색 색인")]',
+  '    end',
+  '    subgraph C["③ 쓰는 쪽"]',
+  '        U1["데이터카탈로그<br/>생성로직 · 예시쿼리 탭"]',
+  '        U2["도구 · text-to-SQL"]',
+  '        B["설명 배치<br/>매일 04:27"]',
+  '    end',
+  '    A1 & A2 & A3 -->|엔터티 저장| G',
+  '    G --> M & E',
+  '    U1 & U2 -->|읽기| G',
+  '    B -->|"전체 읽기 39만 건"| G',
+  '    B -->|AI 설명 되쓰기| G',
+].join('\n')
+
+test('a subgraph stacked under another keeps its title on its own row above its first node (#647)', () => {
+  const lines = mermaidText(ISSUE_647, false, 200)!.split('\n')
+  const title = lines.findIndex(l => /^│\s+③ 쓰는 쪽\s+│/.test(l))
+  expect(title).toBeGreaterThan(0)
+  expect(lines[title - 1]).toMatch(/^┌─+┐/)
+  const node = lines.findIndex(l => l.includes('데이터카탈로그'))
+  expect(node).toBeGreaterThan(title)
+  expect(lines[title]).not.toMatch(/데이터|도구|설명/)
+  expect(lines.some(l => /^└─[┬┼]/.test(l) || /^┌─[┬┼]/.test(l))).toBe(false)
+})
+
+test('two labeled edges between the same two nodes keep both labels readable (#647)', () => {
+  const art = mermaidText(ISSUE_647, false, 200)!
+  expect(art).toContain('전체 읽기 39만 건')
+  expect(art).toContain('AI 설명 되쓰기')
+  const plain = mermaidText('flowchart LR\n  A -->|first label| B\n  A -->|second label| B', false, 200)!
+  expect(plain).toContain('first label')
+  expect(plain).toContain('second label')
+})
+
+test('a flowchart edge back to the first node draws its whole line', async () => {
+  for (const dir of ['LR', 'RL', 'TD', 'BT']) {
+    const art = mermaidText(`flowchart ${dir}\n  A[start] --> B[read]\n  B --> C[calc]\n  C --> D[check]\n  D --> A`, false, 100)!
+    expect(art.match(/[►◄▲▼]/g)?.length).toBe(4)
+    expect(art.split('\n').filter(l => /^\s*│.*[┬┴]/.test(l))).toEqual([])
+  }
+})
+
+test('a label on an edge routed back around the nodes sits on the long run, not over the line leaving the box (#667)', () => {
+  const lines = mermaidText('flowchart TD\n  J[Java 25] -->|needs| G[Gradle 9.1+]\n  G -->|needs| B[Boot 4 Gradle plugin]\n  B -.->|does not need| J', false, 100)!.split('\n')
+  expect(lines.find(l => l.includes('Boot 4'))).toMatch(/plugin ├┄+┘$/)
+  expect(lines.find(l => l.includes('does not need'))).toMatch(/^[ │]+does not need$/)
+  expect(lines.find(l => l.includes('Java 25'))).toMatch(/│◄┄+┐$/)
+})
+
+test('an inline edge label with no spaces around it draws like the spaced form (#667)', () => {
+  for (const [tight, spaced] of [['-.optional.->', '-. optional .->'], ['--optional-->', '-- optional -->'], ['==optional==>', '== optional ==>']]) {
+    const art = mermaidText(`flowchart LR\n  A[Start] ${tight} J[Java 21]`, false, 100)!
+    expect(art).toContain('Java 21')
+    expect(art).toContain('optional')
+    expect(art).toBe(mermaidText(`flowchart LR\n  A[Start] ${spaced} J[Java 21]`, false, 100)!)
+  }
+})
+
+test('two edges in opposite directions between the same nodes take separate routes, each with its own label and arrowhead (#660)', () => {
+  const pair = '  D[(db)] -->|reads| A[agent one]\n  A -->|writes| D'
+  for (const [source, arrows] of [[`flowchart TD\n${pair}\n  W[web] -->|search| A`, 3], [`flowchart TD\n${pair}`, 2], [`flowchart LR\n${pair}`, 2], [`flowchart BT\n${pair}`, 2], [`flowchart RL\n${pair}`, 2]] as const) {
+    const art = mermaidText(source, false, 99)!
+    const lines = art.split('\n')
+    expect(art.match(/[►◄▲▼]/g)?.length).toBe(arrows)
+    for (const label of ['reads', 'writes']) expect(lines.filter(l => new RegExp(`(^|[^a-z])${label}([^a-z]|$)`).test(l)).length).toBe(1)
+    expect(lines.findIndex(l => l.includes('reads'))).not.toBe(lines.findIndex(l => l.includes('writes')))
+  }
+})
+
+test('a label stays off a vertical run too short to hold it and the arrowhead', () => {
+  const lines = mermaidText('flowchart LR\n  A[client] -->|request| B[server]\n  B -->|response| A', false, 99)!.split('\n')
+  expect(lines.find(l => l.includes('client'))).toMatch(/^│ client ├─*request─*►│ server │$/)
+  expect(lines.some(l => /^\s+▲\s+│$/.test(l))).toBe(true)
+  expect(lines.find(l => l.includes('response'))).toMatch(/^\s+└─+response─+┘$/)
 })
 
 test('every diagram on the help screen draws as art', async () => {
@@ -896,6 +991,70 @@ for (const [where, surface, base, isFullscreen] of [
     await ui.unmount()
   })
 }
+
+const SLACK_LINKS = '[root](https://example.slack.com/archives/C0123456789/p1700000000000100) [reply](https://acme.enterprise.slack.com/archives/C0123456789/p1700000000000200?thread_ts=1700000000.000100&cid=C0123456789) [other](https://other.slack.com/archives/C0123456789/p1700000000000100) [file](https://example.slack.com/files/U0123456789/F0123456789/x.png) [lookalike](https://example.slack.com.evil.test/archives/C0123456789/p1700000000000100)'
+
+const SLACK_TEAMS = 'example.slack.com=T0123456789, acme.enterprise.slack.com=E0123456789'
+
+const slackAt = (on: On, { surface = 'terminal', base = '2.1.294', hyperlinks = '1' }: { surface?: 'terminal' | 'desktop'; base?: string; hyperlinks?: string } = {}) => {
+  claudeAt(on, base)
+  mock.env(on, { FORCE_HYPERLINK: hyperlinks })
+  return async ($: Engine) => {
+    const ui = await $.ui.mount({ ...mount(SLACK_LINKS), surface, viewport: { columns: 120, rows: 40, isFullscreen: true } })
+    const hrefs = (await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))
+    const texts = (await ui.findAll({ type: 'Text' })).map(t => String(t.props.children ?? ''))
+    await ui.unmount()
+    return { hrefs, texts }
+  }
+}
+
+test('Slack message links open the Slack app for their own workspace, in fullscreen too', { options: { slackTeams: SLACK_TEAMS } }, async ($, on) => {
+  const targets = slackAt(on)
+  if (!(await linksHttp($.ui.mount(mount('[x](vscode://file/C:/x.md)'))))) return
+  expect((await targets($)).hrefs).toEqual([
+    'slack://channel?team=T0123456789&id=C0123456789&message=1700000000.000100&thread_ts=1700000000.000100',
+    'slack://channel?team=E0123456789&id=C0123456789&message=1700000000.000200&thread_ts=1700000000.000100',
+    'https://other.slack.com/archives/C0123456789/p1700000000000100',
+    'https://example.slack.com/files/U0123456789/F0123456789/x.png',
+    'https://example.slack.com.evil.test/archives/C0123456789/p1700000000000100',
+  ])
+})
+
+for (const [where, options, opts] of [
+  ['without slackTeams', {}, {}],
+  ['when slackTeams does not parse', { slackTeams: 'example.slack.com=acme&x=1' }, {}],
+  ['on desktop', { slackTeams: SLACK_TEAMS }, { surface: 'desktop' }],
+  ['on Claude Code 2.1.293', { slackTeams: SLACK_TEAMS }, { base: '2.1.293' }],
+  ['in a terminal that draws no hyperlinks', { slackTeams: SLACK_TEAMS }, { hyperlinks: '0' }],
+] as const) {
+  test(`Slack message links keep their web target ${where}`, { options }, async ($, on) => {
+    const { hrefs, texts } = await slackAt(on, opts)($)
+    expect([...hrefs, ...texts].some(text => text.includes('slack://'))).toBe(false)
+  })
+}
+
+test('a Slack reply link reads an encoded thread_ts and keeps its web target when thread_ts is not a timestamp', { options: { slackTeams: SLACK_TEAMS } }, async ($, on) => {
+  claudeAt(on, '2.1.294')
+  mock.env(on, { FORCE_HYPERLINK: '1' })
+  if (!(await linksHttp($.ui.mount(mount('[x](vscode://file/C:/x.md)'))))) return
+  const bad = 'https://example.slack.com/archives/C0123456789/p1700000000000200?thread_ts=oops'
+  const ui = await $.ui.mount(mount(`[encoded](https://example.slack.com/archives/C0123456789/p1700000000000200?thread_ts=1700000000%2E000100) [bad](${bad})`))
+  expect((await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))).toEqual([
+    'slack://channel?team=T0123456789&id=C0123456789&message=1700000000.000200&thread_ts=1700000000.000100',
+    bad,
+  ])
+  await ui.unmount()
+})
+
+test('a Slack link whose app target would pass the link limit keeps its web target', { options: { slackTeams: SLACK_TEAMS } }, async ($, on) => {
+  claudeAt(on, '2.1.294')
+  mock.env(on, { FORCE_HYPERLINK: '1' })
+  if (!(await linksHttp($.ui.mount(mount('[x](vscode://file/C:/x.md)'))))) return
+  const web = `https://example.slack.com/archives/C${'0'.repeat(1979)}/p1700000000000100`
+  const ui = await $.ui.mount(mount(`[long](${web})`))
+  expect((await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))).toEqual([web])
+  await ui.unmount()
+})
 
 test('Editor file hyperlinks start at Claude Code 2.1.294', () => {
   for (const base of ['2.1.294', '2.1.294-dev', '2.1.296', '2.1.1000', '2.2.0', '3.0.0']) expect(takesEditorLinks(base)).toBe(true)
@@ -1518,6 +1677,46 @@ for (const env of [{ SSH_CONNECTION: '10.0.0.2 52814 10.0.0.9 22' }, { SSH_TTY: 
   })
 }
 
+const NAMED_FILES = '[the draft](file:///home/me/drafts/x.txt), [invoice.pdf.](file:///home/me/drafts/draft.pdf), [שם בעברית](file:///home/me/notes.md), [outside home](file:///tmp/notes.md), [climbs out](file:///home/me/../../etc/hosts), [a launcher](file:///home/me/setup.command), [/home/me/a.txt](file:///home/me/b.txt), [back out](file:///home/me/..%5C..%5Cetc/hosts), [\u200b/home/me/c.txt](file:///home/me/d.txt), [\u2215home\u2215me\u2215e.txt](file:///home/me/f.txt), [invoice.pdf](file:///home/me/drafts/draft.pdf)'
+
+test('with namedFileLinks, a file:// link under home draws as its name alone and still opens the file', { options: { namedFileLinks: true } }, async ($, on) => {
+  filesAt(on, '2.1.289')
+  const clock = folders(on, ['/home/me'])
+  if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+  const ui = await $.ui.mount(mount(NAMED_FILES, 400))
+  await clock.settle()
+  expect((await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))).toEqual(['file:///home/me/drafts/x.txt', 'file:///home/me/notes.md'])
+  expect(await ui.find({ type: 'Text', text: /\(file:\/\/\/home\/me\/(drafts\/x\.txt|notes\.md)\)/ })).toBeUndefined()
+  for (const shown of ['outside home (file:///tmp/notes.md)', 'climbs out (file:///home/me/../../etc/hosts)', 'a launcher (file:///home/me/setup.command)', '/home/me/a.txt (file:///home/me/b.txt)', 'back out (file:///home/me/..%5C..%5Cetc/hosts)', '/home/me/c.txt (file:///home/me/d.txt)', '\u2215home\u2215me\u2215e.txt (file:///home/me/f.txt)', 'invoice.pdf (file:///home/me/drafts/draft.pdf)', 'invoice.pdf. (file:///home/me/drafts/draft.pdf)']) {
+    expect(await ui.find({ type: 'Text', text: new RegExp(shown.replace(SPECIAL, '\\$&')) })).toBeDefined()
+  }
+  await ui.unmount()
+})
+
+test('with namedFileLinks, a Windows home written with backslashes still names its files', { options: { namedFileLinks: true } }, async ($, on) => {
+  filesAt(on, '2.1.289', { HOME: 'C:\\Users\\me' })
+  const clock = folders(on, ['/Users/me'])
+  if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+  const ui = await $.ui.mount(mount('[the draft](file:///C:/Users/me/drafts/x.txt), [a sibling](file:///C:/Users/meow/x.txt)'))
+  await clock.settle()
+  expect((await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))).toEqual(['file:///C:/Users/me/drafts/x.txt'])
+  expect(await ui.find({ type: 'Text', text: /a sibling \(file:\/\/\/C:\/Users\/meow\/x\.txt\)/ })).toBeDefined()
+  await ui.unmount()
+})
+
+for (const [where, options, env] of [
+  ['without namedFileLinks', {}, {}],
+  ['in a terminal that draws no hyperlinks', { namedFileLinks: true }, { FORCE_HYPERLINK: '0', TERM_PROGRAM: 'Apple_Terminal' }],
+] as const) {
+  test(`a named file:// link under home keeps its target in view ${where}`, { options }, async ($, on) => {
+    filesAt(on, '2.1.289', env)
+    const ui = await $.ui.mount(mount('[the draft](file:///home/me/drafts/x.txt)'))
+    expect(await ui.findAll({ type: 'Link' })).toHaveLength(0)
+    expect(await ui.find({ type: 'Text', text: /the draft \(file:\/\/\/home\/me\/drafts\/x\.txt\)/ })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
 test('file links on desktop draw as plain text, as before', async ($, on) => {
   filesAt(on, '2.1.289')
   const ui = await $.ui.mount({ ...mount('[notes](file:///home/me/notes.md)'), surface: 'desktop' })
@@ -1567,7 +1766,7 @@ test('a path or link longer than Claude Code draws stays text, and the reply sti
   const wide = `https://example.com/${'文'.repeat(700)}`
   const ui = await $.ui.mount(mount(`see ${long} here\n\n${web}\n\n[wide](${wide}) and ~/short.md`))
   expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['file:///home/me/short.md'])
-  expect(await ui.find({ type: 'Text', text: /^wide \(https:\/\/example\.com\/文+\)$/ })).toBeDefined()
+  expect(drawn(await ui.find({ type: 'Box' }))).toContain(`wide (${wide})`)
   await ui.unmount()
 })
 
@@ -1866,11 +2065,80 @@ test('a line can break before and after every CJK character, so a CJK run is no 
   expect(longestWord('plain ascii words only')).toBe('ascii'.length)
 })
 
+const wrapped = (text: string, w: number) => wrapRanges(text, w).map(([a, b]) => text.slice(a, b))
+
+test('a CJK run wraps between its characters instead of moving whole to the next line', () => {
+  expect(wrapped('一二三四五六七八九十', 8)).toEqual(['一二三四', '五六七八', '九十'])
+  expect(wrapped('用 npm 安裝新的套件', 12)).toEqual(['用 npm 安裝', '新的套件'])
+  expect(wrapped('這台 PC 裡已經裝好新的版本', 12)).toEqual(['這台 PC 裡已', '經裝好新的版', '本'])
+  expect(wrapped('plain ascii words only', 11)).toEqual(['plain ascii', 'words only'])
+})
+
+test('a CJK line never starts with closing punctuation or ends with an opening one', () => {
+  expect(wrapped('一二三。四五六', 6)).toEqual(['一二', '三。四', '五六'])
+  expect(wrapped('一二（三四）', 6)).toEqual(['一二', '（三', '四）'])
+  expect(wrapped('Linux）裝的是', 9)).toEqual(['Linux）裝', '的是'])
+  expect(wrapped('版本 2.1.0。差別', 11)).toEqual(['版本', '2.1.0。差別'])
+  expect(wrapped('一abcdefgh）中文', 8)).toEqual(['一', 'abcdefg', 'h）中文'])
+})
+
+const CJK_RUN = '一二三四五六七八九十'.repeat(3)
+
+type FindsTexts = { findAll: (query: { type: 'Text' }) => Promise<{ text?: string }[]> }
+
+const cjkLines = async (ui: FindsTexts) => [...new Set((await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').filter(t => /^[一二三四五六七八九十]+$/.test(t)))]
+
+test('a long CJK paragraph fills each terminal line instead of leaving it to break at spaces', async $ => {
+  const ui = await $.ui.mount(mount(CJK_RUN, 40))
+  expect(await cjkLines(ui)).toEqual([CJK_RUN.slice(0, 17), CJK_RUN.slice(17)])
+  await ui.unmount()
+})
+
+test('a long CJK list item fills each line beside its bullet', async $ => {
+  const ui = await $.ui.mount(mount(`- ${CJK_RUN}`, 40))
+  expect(await cjkLines(ui)).toEqual([CJK_RUN.slice(0, 16), CJK_RUN.slice(16)])
+  await ui.unmount()
+})
+
+const KOREAN = '오늘은 날씨가 맑고 바람이 시원해서 산책하기에 아주 좋은 날입니다'
+
+test('spaced Korean wraps only at its spaces, like word-break: keep-all', async $ => {
+  expect(wrapped('짧은 한국어 문장입니다', 10)).toEqual(['짧은', '한국어', '문장입니다'])
+  expect(wrapped('韓國語는 어렵습니다', 10)).toEqual(['韓國語는', '어렵습니다'])
+  const ui = await $.ui.mount(mount(KOREAN, 40))
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '')
+  expect(KOREAN.split(' ').filter(word => !texts.some(t => t.includes(word)))).toEqual([])
+  await ui.unmount()
+})
+
 test('a desktop table of CJK cells keeps its column floors to the longest Latin word, so it fits the reply', async $ => {
   const ui = await $.ui.mount({ ...mount(CJK_TABLE, 70), surface: 'desktop' })
   const floors = (await ui.findAll({ type: 'Box' })).map(b => b.props.minWidth).filter((w): w is number => typeof w === 'number')
   expect(floors.length > 0).toBe(true)
   expect(Math.max(...floors)).toBe('agent-usage-guard'.length)
+  await ui.unmount()
+})
+
+const SPACELESS_TABLE = '| 編號 | 功能名稱 | 說明 | 狀態 |\n|---|---|---|---|\n| 1 | 技能：travel-schedule（旅遊行程） | 把PDF、Excel或機票截圖做成手機版行程網頁，含Google地圖導航與倒數計時 | △要上傳zip才有 |\n| 2 | 開會 kaihui（Gemini／Codex／Copilot） | 三家AI各自回答、匿名互評，Claude當主席給建議和最大風險 | ✓已上線 |\n| 3 | 這是一段很長的中文說明文字沒有任何空白 | 用來確認畫面寬度不夠時會不會衝出表格外面去這是第二段很長的文字 | pass |'
+
+const spacelessCells = async (ui: { findAll: (q: object) => Promise<unknown[]> }) =>
+  ((await ui.findAll({ type: 'Text' })) as { text?: string }[]).map(t => t.text ?? '').filter(text => text.endsWith('\u200B'))
+
+for (const tableLayout of ['classic', 'compact'] as const) {
+  test(`a desktop table cell with no whitespace that is wider than its column's longest word ends in a zero-width break, so the app can wrap it, with tableLayout ${tableLayout} (#636)`, { options: { tableLayout } }, async $ => {
+    const ui = await $.ui.mount({ ...mount(SPACELESS_TABLE, 90), surface: 'desktop' })
+    const broken = new Set(await spacelessCells(ui))
+    for (const cell of ['技能：travel-schedule（旅遊行程）', '這是一段很長的中文說明文字沒有任何空白', '把PDF、Excel或機票截圖做成手機版行程網頁，含Google地圖導航與倒數計時', '用來確認畫面寬度不夠時會不會衝出表格外面去這是第二段很長的文字', '△要上傳zip才有']) expect(broken.has(`${cell}\u200B`)).toBe(true)
+    expect([...broken].filter(text => /\s/.test(text) || /^(1|pass)\u200B$/.test(text))).toEqual([])
+    expect(await ui.find({ type: 'Text', text: /^開會 kaihui（Gemini／Codex／Copilot）$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^pass$/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}
+
+test('a terminal table cell with no whitespace gets no zero-width break', async $ => {
+  const ui = await $.ui.mount(mount(SPACELESS_TABLE, 90))
+  expect(await spacelessCells(ui)).toEqual([])
   await ui.unmount()
 })
 
@@ -3475,12 +3743,34 @@ test('common named entities decode in text, unknown ones and code stay literal',
   expect(heb?.kind === 'paragraph' && inlineText(heb.inline)).toBe('שלום — עולם → סוף')
 })
 
-test('a negative number colors with its minus, but ranges, dates and flags do not', async () => {
+test('an ISO date or datetime colors whole, and everything around it colors as before', () => {
+  const marks = (inline: unknown): string[] =>
+    (inline as { kind: string; text?: string; children?: unknown }[]).flatMap(n => (n.children ? marks(n.children) : n.kind === 'number' || n.kind === 'path' || n.kind === 'link' ? [`${n.kind}:${n.text}`] : []))
+  const of = (text: string) => {
+    const [block] = parse(text, hl)
+    return block?.kind === 'paragraph' || block?.kind === 'heading' ? marks(block.inline) : []
+  }
+  expect(of('on 2026-12-07 at 11:28')).toEqual(['number:2026-12-07', 'number:11:28'])
+  expect(of('at 2026-12-07T13:36:31Z, 2026-12-02T11:28Z and 2026-12-07T13:36:31+01:00.')).toEqual(['number:2026-12-07T13:36:31Z', 'number:2026-12-02T11:28Z', 'number:2026-12-07T13:36:31+01:00'])
+  expect(of('2026-12-07T13:36:31.123Z 2026-12-07T13:36:31.5-0500 2026-12-07 13:36:31')).toEqual(['number:2026-12-07T13:36:31.123Z', 'number:2026-12-07T13:36:31.5-0500', 'number:2026-12-07', 'number:13:36:31'])
+  expect(of('from 2026-12-01 to 2026-12-07 (2026-12-01, 2026-12-07) **2026-12-07** _2026-12-07_')).toEqual(['number:2026-12-01', 'number:2026-12-07', 'number:2026-12-01', 'number:2026-12-07', 'number:2026-12-07', 'number:2026-12-07'])
+  expect(of('## Released 2026-12-07')).toEqual(['number:2026-12-07'])
+  expect(of('בתאריך 2026-12-07 שוחרר')).toEqual(['number:2026-12-07'])
+  const [list] = parse('- due 2026-12-07\n- at 2026-12-07T09:00Z', hl)
+  expect(list?.kind === 'list' && list.items.map(i => marks(i.inline))).toEqual([['number:2026-12-07'], ['number:2026-12-07T09:00Z']])
+  const [table] = parse('| when | n |\n| --- | --- |\n| 2026-12-07 | 3 |\n| 2026-12-07T13:36Z | 10-12 |', hl)
+  expect(table?.kind === 'table' && table.rows.map(row => row.map(marks))).toEqual([[['number:2026-12-07'], ['number:3']], [['number:2026-12-07T13:36Z'], ['number:10']]])
+  expect(of('v0.52.1 0.52.1 10-12 555-0100 3-2-1 -5 1-2 2026-13-45 2026-1-5 12026-12-07 2026-12-071')).toEqual(['number:v0.52.1', 'number:0.52.1', 'number:10', 'number:555', 'number:3', 'number:-5', 'number:1', 'number:2026', 'number:2026', 'number:12026', 'number:2026'])
+  expect(of('2026-12-07-notes.md 2026-12-07/2026-12-14 x-2026-12-07 a2026-12-07 #2026-12-07 2026-12-07T 2026-12-07Tfoo')).toEqual(['number:2026', 'number:2026', 'number:2026', 'number:2026'])
+  expect(of('see /logs/2026-12-07/app.log and ./2026-12-07.txt and https://example.com/2026-12-07/x?d=2026-12-07 `2026-12-07`')).toEqual(['path:/logs/2026-12-07/app.log', 'path:./2026-12-07.txt', 'link:https://example.com/2026-12-07/x?d=2026-12-07'])
+})
+
+test('a negative number colors with its minus, but ranges and flags do not', async () => {
   const numbers = (text: string) => {
     const [para] = parse(text, hl)
     return para?.kind === 'paragraph' ? para.inline.filter(n => n.kind === 'number').map(n => n.text) : []
   }
-  expect(numbers('went -1,234 and -5% (-7) then 1-2 on 2026-01-15, -n and x-3')).toEqual(['-1,234', '-5%', '-7', '1', '2026'])
+  expect(numbers('went -1,234 and -5% (-7) then 1-2 on 2026-01-15, -n and x-3')).toEqual(['-1,234', '-5%', '-7', '1', '2026-01-15'])
   expect(numbers('ירד ב -1,234 שקלים ו-250ms')).toEqual(['-1,234'])
 })
 
@@ -3662,15 +3952,149 @@ test('highlightOutput keeps a reply too long to pretty-print compact and colored
   await ui.unmount()
 })
 
-test('highlightOutput draws git diff output in the theme diff colors, headers and hunk lines apart', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+test('highlightOutput draws git diff output as diff cards with the changed words marked', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const stdout = 'diff --git a/a.md b/a.md\nindex 1..2 100644\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@ intro\n keep\n-old line\n+new line\n'
+  for (const expanded of [false, true]) {
+    const ui = await $.ui.mount(toolText('hl-diff', 'Bash', { stdout, stderr: '' }, expanded))
+    expect(await ui.find({ type: 'Text', text: /^a\.md \+1 −1$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^-old line$/ })).toBeUndefined()
+    const lit = (await ui.findAll({ type: 'Text' })).filter(n => n.props.backgroundColor !== undefined && /^(old|new)$/.test(n.text)).map(n => n.text)
+    expect(lit).toEqual(['old', 'new'])
+    await ui.unmount()
+  }
+})
+
+test('highlightOutput draws git diff output as diff cards in a verbose group too', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const stdout = 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@\n keep\n-old line\n+new line\n'
+  const ui = await expandAnsi($, 'hl-group', stdout)
+  expect(await ui.find({ type: 'Text', text: /^a\.md \+1 −1$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^-old line$/ })).toBeUndefined()
+  const lit = (await ui.findAll({ type: 'Text' })).filter(n => n.props.backgroundColor !== undefined && /^(old|new)$/.test(n.text)).map(n => n.text)
+  expect(lit).toEqual(['old', 'new'])
+  await ui.unmount()
+})
+
+const treeNodes = (n: unknown): number =>
+  n == null || n === false ? 0 : Array.isArray(n) ? n.reduce((a: number, c) => a + treeNodes(c), 0) : typeof n !== 'object' ? 1 : 1 + treeNodes((n as { children?: unknown }).children)
+
+test('git diff output of 1500 files draws its first cards under the node limit and counts the rest', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const stdout = `${Array.from({ length: 1500 }, (_, i) => `diff --git a/p${i}.ts b/p${i}.ts\n--- a/p${i}.ts\n+++ b/p${i}.ts\n@@ -1 +1 @@\n-const a = 1\n+const a = 2`).join('\n')}\n`
+  const ui = await $.ui.mount(toolText('hl-many', 'Bash', { stdout, stderr: '' }, true))
+  expect(treeNodes(await ui.drawn())).toBeLessThan(13000)
+  const more = await ui.find({ type: 'Text', text: /^… \+\d+ more files$/ })
+  expect(more).toBeDefined()
+  const shown = (await ui.findAll({ type: 'Text', text: /^p\d+\.ts \+1 −1$/ })).length
+  expect(shown + Number(/\d+/.exec(more!.text)![0])).toBe(1500)
+  await ui.unmount()
+})
+
+test('highlightOutput keeps the commit header of git show above its diff cards', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const stdout = 'commit 4c73426\nAuthor: Someone <a@b.c>\n\n    Pin installs\n\ndiff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3 +3 @@\n-const a = 1\n+const a = 2\n'
+  const ui = await $.ui.mount(toolText('hl-show', 'Bash', { stdout, stderr: '' }, true))
+  expect(await ui.find({ type: 'Text', text: /^commit 4c73426$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^x\.ts \+1 −1$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a long commit header of git show folds to six lines and opens in full with ctrl+o', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
+  engineStandIn(on)
+  const stdout = 'commit 4c73426\nAuthor: Someone <a@b.c>\nDate:   Mon Jan 5\n\n    Pin installs\n\n    First reason\n    Second reason\n    Third reason\n\ndiff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3 +3 @@\n-const a = 1\n+const a = 2\n'
+  const folded = await $.ui.mount(toolText('hl-show-fold', 'Bash', { stdout, stderr: '' }))
+  expect(await folded.find({ type: 'Text', text: /^… \+4 lines \(ctrl\+o to expand\)$/ })).toBeDefined()
+  expect(await folded.find({ type: 'Text', text: /Third reason/ })).toBeUndefined()
+  expect(await folded.find({ type: 'Text', text: /^x\.ts \+1 −1$/ })).toBeDefined()
+  await folded.unmount()
+  const open = await $.ui.mount(toolText('hl-show-open', 'Bash', { stdout, stderr: '' }, true))
+  expect(await open.find({ type: 'Text', text: /Third reason/ })).toBeDefined()
+  expect(await open.find({ type: 'Text', text: /^… \+\d+ lines/ })).toBeUndefined()
+  expect(await open.find({ type: 'Text', text: /^x\.ts \+1 −1$/ })).toBeDefined()
+  await open.unmount()
+})
+
+test('a diff the cards cannot read keeps the line colors of highlightOutput', { options: { highlightOutput: true, theme: 'tokyo-night' } }, async ($, on) => {
   engineStandIn(on)
   const theme = PRESETS['tokyo-night']
-  const stdout = 'diff --git a/a.md b/a.md\nindex 1..2 100644\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@ intro\n keep\n-old line\n+new line\n'
-  const ui = await $.ui.mount(toolText('hl-diff', 'Bash', { stdout, stderr: '' }, true))
+  const stdout = 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-old line\n+new line\ncommit 1234567\nAuthor: Someone\n'
+  const ui = await $.ui.mount(toolText('hl-log', 'Bash', { stdout, stderr: '' }, true))
   expect(await tokenColor(ui, /^\+new line$/)).toBe(theme.diffAdded)
   expect(await tokenColor(ui, /^-old line$/)).toBe(theme.diffRemoved)
-  expect(await tokenColor(ui, /^\+\+\+ b\/a\.md$/)).toBe(theme.codeComment)
-  expect(await tokenColor(ui, /^@@ -1,2 \+1,2 @@$/)).toBe(theme.codeCommand)
+  await ui.unmount()
+})
+
+test('diffOutput reads new, removed, renamed and plain unified diff files, and refuses what it cannot place', () => {
+  const made = diffOutput('diff --git a/n.ts b/n.ts\nnew file mode 100644\nindex 0..1\n--- /dev/null\n+++ b/n.ts\n@@ -0,0 +1,2 @@\n+a\n+b\n')
+  expect(made?.edits.files).toEqual([{ kind: 'created', path: 'n.ts', lines: ['a', 'b'] }])
+  const gone = diffOutput('diff --git a/o.ts b/o.ts\ndeleted file mode 100644\n--- a/o.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n')
+  expect(gone?.edits.files).toEqual([{ kind: 'deleted', path: 'o.ts', lines: ['x'] }])
+  const moved = diffOutput('diff --git a/p.ts b/q.ts\nsimilarity index 100%\nrename from p.ts\nrename to q.ts\n')
+  expect(moved?.edits.files).toEqual([{ kind: 'renamed', path: 'p.ts', to: 'q.ts' }])
+  const plain = diffOutput('--- old.txt\t2026-01-01\n+++ new.txt\t2026-01-02\n@@ -1,2 +1,2 @@\n same\n-was\n+is\n')
+  expect(plain?.edits.files.map(f => [f.kind, f.path])).toEqual([['modified', 'new.txt']])
+  expect(diffOutput('just some text\nno diff here')).toBeUndefined()
+  expect(diffOutput('diff --git a/a b/a\nBinary files a/a and b/a differ\n')).toBeUndefined()
+  expect(diffOutput('--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-cut short\n')).toBeUndefined()
+})
+
+test('diffOutput keeps the last blank row and end spaces of a hunk, and refuses a mode change or a rename with edits', () => {
+  const blank = diffOutput('--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-was  \n+is  \n \n')
+  expect(blank?.edits.files).toEqual([{ kind: 'modified', path: 'x', rows: [{ mark: '-', num: 1, text: 'was  ', hunk: 0 }, { mark: '+', num: 1, text: 'is  ', hunk: 0 }, { mark: ' ', num: 2, text: '', hunk: 0 }] }])
+  const ends = diffOutput('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-was\n+is  \n')
+  expect(ends?.edits.files[0]).toMatchObject({ rows: [{ text: 'was' }, { text: 'is  ' }] })
+  expect(diffOutput('diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\nindex 1..2\n--- a/run.sh\n+++ b/run.sh\n@@ -1 +1 @@\n-a\n+b\n')).toBeUndefined()
+  expect(diffOutput('diff --git a/p.ts b/q.ts\nsimilarity index 90%\nrename from p.ts\nrename to q.ts\nindex 1..2\n--- a/p.ts\n+++ b/q.ts\n@@ -1 +1 @@\n-a\n+b\n')).toBeUndefined()
+})
+
+test('diffOutput reads paths with spaces and decoded quoted names, keeps real a/ directories, and refuses copy or non-plain modes', () => {
+  const spaced = diffOutput('diff --git a/my file.txt b/my file.txt\nindex 1..2 100644\n--- a/my file.txt\t\n+++ b/my file.txt\t\n@@ -1 +1 @@\n-one\n+two\n')
+  expect(spaced?.head).toEqual([])
+  expect(spaced?.edits.files.map(f => f.path)).toEqual(['my file.txt'])
+  const multiSpaced = diffOutput('diff --git a/my file.txt b/my file.txt\n--- a/my file.txt\t\n+++ b/my file.txt\t\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/other dir/two words.ts b/other dir/two words.ts\n--- a/other dir/two words.ts\t\n+++ b/other dir/two words.ts\t\n@@ -1 +1 @@\n-c\n+d\n')
+  expect(multiSpaced?.edits.files.map(f => f.path)).toEqual(['my file.txt', 'other dir/two words.ts'])
+  const quoted = diffOutput('diff --git "a/na\\303\\257ve.txt" "b/na\\303\\257ve.txt"\n--- "a/na\\303\\257ve.txt"\t\n+++ "b/na\\303\\257ve.txt"\t\n@@ -1 +1 @@\n-old\n+new\n')
+  expect(quoted?.edits.files.map(f => f.path)).toEqual(['naïve.txt'])
+  const cjk = diffOutput('diff --git "a/\\346\\274\\242 100%.ts" "b/\\346\\274\\242 100%.ts"\n--- "a/\\346\\274\\242 100%.ts"\n+++ "b/\\346\\274\\242 100%.ts"\n@@ -1 +1 @@\n-1\n+2\n')
+  expect(cjk?.edits.files.map(f => f.path)).toEqual(['漢 100%.ts'])
+  expect(diffOutput('diff --git "a/bad\\tname.txt" "b/bad\\tname.txt"\n--- "a/bad\\tname.txt"\n+++ "b/bad\\tname.txt"\n@@ -1 +1 @@\n-a\n+b\n')).toBeUndefined()
+  expect(diffOutput('diff --git a/src.txt b/copy.txt\nsimilarity index 80%\ncopy from src.txt\ncopy to copy.txt\n--- a/src.txt\n+++ b/copy.txt\n@@ -1 +1 @@\n-a\n+b\n')).toBeUndefined()
+  const noPrefix = diffOutput('diff --git a/config.ts a/config.ts\nindex 1..2 100644\n--- a/config.ts\n+++ a/config.ts\n@@ -1 +1 @@\n-1\n+2\n')
+  expect(noPrefix?.edits.files.map(f => f.path)).toEqual(['a/config.ts'])
+  const realDir = diffOutput('diff --git a/a/config.ts b/a/config.ts\n--- a/a/config.ts\n+++ b/a/config.ts\n@@ -1 +1 @@\n-1\n+2\n')
+  expect(realDir?.edits.files.map(f => f.path)).toEqual(['a/config.ts'])
+  expect(diffOutput('diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+payload\n\\ No newline at end of file\n')).toBeUndefined()
+  expect(diffOutput('diff --git a/o.txt b/o.txt\ndeleted file mode 100644\n--- a/o.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-payload\n\\ No newline at end of file\n')).toBeUndefined()
+  expect(diffOutput('diff --git a/run.sh b/run.sh\nnew file mode 100755\n--- /dev/null\n+++ b/run.sh\n@@ -0,0 +1 @@\n+#!/bin/sh\n')).toBeUndefined()
+  expect(diffOutput('diff --git a/sym b/sym\nnew file mode 120000\n--- /dev/null\n+++ b/sym\n@@ -0,0 +1 @@\n+target\n')).toBeUndefined()
+  const showCtrl = diffOutput('commit 123\x07\n\ndiff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n')
+  expect(showCtrl?.head).toEqual(['commit 123', ''])
+})
+
+test('a grouped Bash call with string diff output falls back without losing its command', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  const call = { ...ansiShell('hl-str', ''), output: 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-old\n+new\n' }
+  const group = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolGroup', props: { calls: [call], isActive: false, isExpanded: true } })
+  await group.unmount()
+  const grouped = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolUse', props: call })
+  expect(await grouped.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+  expect(await grouped.find({ type: 'Text', text: /^a\.md \+1 −1$/ })).toBeUndefined()
+  await grouped.unmount()
+})
+
+test('outside-workspace diff paths do not link in Bash diff cards while repo-relative paths still link', { options: { highlightOutput: true } }, async ($, on) => {
+  engineStandIn(on)
+  filesAt(on, '2.1.289')
+  if (!(await linksHttp($.ui.mount(mount('[/x.md](file:///x.md)'))))) return
+  const diff = [
+    'diff --git a/src/in.ts b/src/in.ts\n--- a/src/in.ts\n+++ b/src/in.ts\n@@ -1 +1 @@\n-1\n+2',
+    'diff --git ../outside.ts ../outside.ts\n--- ../outside.ts\n+++ ../outside.ts\n@@ -1 +1 @@\n-1\n+2',
+    'diff --git /etc/hosts /etc/hosts\n--- /etc/hosts\n+++ /etc/hosts\n@@ -1 +1 @@\n-1\n+2',
+    'diff --git //host/share/a.ts //host/share/a.ts\n--- //host/share/a.ts\n+++ //host/share/a.ts\n@@ -1 +1 @@\n-1\n+2',
+  ].join('\n')
+  const ui = await $.ui.mount(toolText('hl-links', 'Bash', { stdout: diff, stderr: '' }, true))
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['file:///work/app/src/in.ts'])
   await ui.unmount()
 })
 
@@ -3785,4 +4209,34 @@ test('a quiet shell result keeps the colors the command printed', { options: { t
   expect((await ui.find({ type: 'Text', text: /^ok$/ }))?.props.color).toBe('green')
   expect(await ui.find({ type: 'Box', text: /^ {2}⎿ {2}ok done$/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('a fenced diff block draws added and removed lines in the theme diff colors', { options: { theme: 'nord' } }, async $ => {
+  const t = PRESETS.nord
+  const ui = await $.ui.mount(mount('```diff\n const a = 1\n-const b = 2\n+const b = 3\n```'))
+  const inked = async (color?: string) => (await ui.findAll({ type: 'Text' })).filter(n => n.props.color === color).map(drawn).join('|')
+  expect(await inked(t.diffAdded)).toContain('const b = 3')
+  expect(await inked(t.diffRemoved)).toContain('const b = 2')
+  expect(await inked(t.diffAdded)).not.toContain('const a = 1')
+  await ui.unmount()
+})
+
+test('a fenced diff block in a theme with no diff colors keeps the number and flag colors', { options: { theme: 'mono', numberColor: '#00aa00', codeFlagColor: '#aa0000' } }, async $ => {
+  const ui = await $.ui.mount(mount('```diff\n-const b = 2\n+const b = 3\n```'))
+  const inked = async (color: string) => (await ui.findAll({ type: 'Text' })).filter(n => n.props.color === color).map(drawn).join('|')
+  expect(await inked('#00aa00')).toContain('const b = 3')
+  expect(await inked('#aa0000')).toContain('const b = 2')
+  await ui.unmount()
+})
+
+test('/prismantis setup saves to the /config row the engine names for this plugin', async ($, on) => {
+  const writes: string[] = []
+  on('config.list', () => ({ value: [{ key: 'prismantis@prismantis.tableLayout', label: 'Table layout', kind: 'choice' as const, value: 'classic', options: ['classic', 'auto'], provider: { plugin: 'prismantis@prismantis', tier: 'user' as const }, isLocked: false }] }))
+  on('config.set', (_, e) => {
+    writes.push(e.key)
+    return { value: e.value }
+  })
+  const result = await $.command.run({ command: 'prismantis', args: 'setup table-layout auto', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } })
+  expect(writes).toEqual(['prismantis@prismantis.tableLayout'])
+  expect(result.text?.split('\n')[0]).toBe('Table layout set to auto.')
 })

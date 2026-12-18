@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderInput, RenderSurface } from 'claude-code'
+import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderInput, RenderPropsOf, RenderSurface } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, withRecord } from './clock'
 import type { Formula } from './latex'
@@ -10,10 +10,12 @@ import type { ClipboardBackend, HelperCommand } from './clipboard'
 import { artColors, clipboardCommand, drawsImages, imageCommand } from './clipboard'
 import { FIGURE_HINT } from './figure'
 import { drawDiagrams } from './mermaid'
+import type { Nav, NavWay } from './nav'
+import { navConfirmed, navPress, navRefused, newNav, noteSeen, spotsOf, textKey, toolKey } from './nav'
 import type { CallWatch, CopyButton, DrawPaste, Drawn, Fold, Hues, Script, TerminalEnv, Avatar } from './render'
-import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropRunning, scriptChip, lineCount, drawMath, drawsHyperlinks, editNotes, fileRoot, hasShellOutput, instanceKey, isPlan, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, planBlock, drawsOwnFill, planRoom, toolPathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderExpandedCall, renderFailure, renderPlan, renderPlanHead, renderReply, renderShellResult, renderToolGroup, renderToolText, renderToolRow, renderTurnDuration, swapTurnLine, renderUserPrompt, promptSource, replyRoom, replyStyleFor, scriptLines, takesClickableMarks, takesEditorLinks, takesHttpLinks, takesMonoText, watchCalls, withoutBashEdits, agentName, markPress, rememberPress } from './render'
+import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropRunning, scriptChip, lineCount, drawMath, drawsHyperlinks, editNotes, fileRoot, hasShellOutput, instanceKey, isPlan, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, planBlock, drawsOwnFill, planRoom, toolPathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderDiffOutput, diffOutput, resultText, renderExpandedCall, renderFailure, renderPlan, renderPlanHead, renderReply, renderShellResult, renderToolGroup, renderToolText, renderToolRow, renderTurnDuration, swapTurnLine, renderUserPrompt, promptSource, replyRoom, replyStyleFor, scriptLines, takesClickableMarks, takesEditorLinks, takesHttpLinks, takesMonoText, watchCalls, withoutBashEdits, agentName, markPress, rememberPress } from './render'
 import type { SetupStep } from './help'
-import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
+import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, PROSE_STYLE_HINT, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import type { PictureDraw, Pasted, SentPictures } from './paste'
 import { DROP_DIR, IMAGE_TAG, MAX_USED_DROPS, PICK_SCRIPT, PNG_BASE64_LIMIT, freshDrops, pairDrops, pickedOf, picturesFor, pngDimensions, renderPasteBand, renderSentPicture, renderZoom, sameTags, surfaceOf, tagsOf, viewerLine, withPictures, withoutTag } from './paste'
 import { PRESET_NAMES } from './presets'
@@ -640,7 +642,12 @@ type Picked = { theme: string; options: PluginOptions; latex: LatexSession }
 
 const expandedRow = (props: object): boolean => 'isExpanded' in props && props.isExpanded === true
 
-const setOption = ($: EngineInterface, key: SetupStep['key'], value: string) => $.config.set({ key: `prismantis.${key}`, value })
+const ownRow = (name: string, row: string, key: string): boolean => row.endsWith(`.${key}`) && /^[^.]+$/.test(row.slice(0, -key.length - 1)) && (row.startsWith(`${name}.`) || row.startsWith(`${name}@`))
+
+const rowKey = async ($: EngineInterface, key: string): Promise<string> =>
+  (await $.config.list().catch(() => [])).find(row => ownRow($.plugin.name, row.key, key))?.key ?? `${$.plugin.name}.${key}`
+
+const setOption = async ($: EngineInterface, key: SetupStep['key'], value: string) => $.config.set({ key: await rowKey($, key), value })
 
 const saveOption = ($: EngineInterface, key: SetupStep['key'], value: string): Promise<string | undefined> =>
   setOption($, key, value).then(
@@ -898,6 +905,7 @@ const setupKeyboardPane = ($: EngineInterface, v: SetupView, focused: string, ra
 const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, base: Style, options: PluginOptions, found: NonNullable<ReturnType<typeof findSetup>>, columns: number): RenderElement[] => {
   const key = setupSteps(PRESET_NAMES)[found.at]!.key
   const md = (style: Style, text: string, id: string) => <el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, style, parse(text, { numbers: style.highlightNumbers, paths: style.highlightPaths }), columns)}</el.Box>
+  const chatSample = (style: Style, _: string, id: string) => [...promptSample(el, style, style.promptStyle, `${id}p`, columns), ...replySample($, el, style, id, columns)]
   const samples: Partial<Record<SetupStep['key'], (style: Style, value: string, id: string) => RenderElement[]>> = {
     promptStyle: (style, value, id) => promptSample(el, style, value, id, columns),
     promptSide: (style, value, id) => promptSample(el, style, value, id, columns),
@@ -908,7 +916,9 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
     copyButtonStyle: (style, value, id) => copySample(el, style, value, id, columns),
     clock: (style, value, id) => clockSample(el, style, value, id, columns),
     replyStyle: (style, _, id) => replySample($, el, style, id, columns),
-    bubbleLabels: (style, _, id) => [...promptSample(el, style, style.promptStyle, `${id}p`, columns), ...replySample($, el, style, id, columns)],
+    bubbleLabels: chatSample,
+    promptAlign: (style, value, id) => chatSample(style.promptStyle === 'framed' ? style : { ...style, promptStyle: 'bubble' }, value, id),
+    promptWidth: (style, value, id) => chatSample(style.promptStyle === 'framed' ? style : { ...style, promptStyle: 'bubble' }, value, id),
     scriptStyle: (style, _, id) => [<el.Box key={id}>{scriptCard($, el, style, SCRIPT_SAMPLE, [], columns, false)}</el.Box>],
   }
   const sample = (style: Style, value: string, id: string): RenderElement[] => samples[key]?.(style, value, id) ?? []
@@ -950,6 +960,7 @@ const hintsFor = (style: Style, previous: DiagramState | undefined, current: Dia
   return [
     ...(style.diagramHints ? notes : []),
     ...(style.keyPointHint ? [KEY_POINT_HINT] : []),
+    ...(style.proseStyle === 'shaped' || style.proseStyle === 'clauses' ? [PROSE_STYLE_HINT] : []),
     ...(style.issueHint && nth % 10 === 0 ? [ISSUE_HINT] : []),
   ]
 }
@@ -1119,7 +1130,87 @@ const tintedResult = async <T,>($: EngineInterface, e: RenderInput<'ToolResult'>
   return renderToolText($.ui.resolve(e), style, e.props.tool, e.props.output, expandedRow(e.props), e.viewport?.columns) ?? engine()
 }
 
+const diffOf = (output: unknown) => {
+  const text = resultText('Bash', output)
+  return text === undefined ? undefined : diffOutput(text)
+}
+
+const shellDiff = (style: Style, props: { tool: string; isErrored?: boolean; isRunning?: boolean; output?: unknown }) =>
+  style.highlightOutput && props.tool === 'Bash' && !props.isErrored && !props.isRunning && typeof props.output !== 'string' ? diffOf(props.output) : undefined
+
+type CardCtx = { style: Style; probes: Probes; surfaced: (base: Style, e: { surface: RenderSurface; viewport?: { isFullscreen?: boolean } }, links: LinkReach) => Style }
+
+const drawShellDiff = async ($: EngineInterface, e: RenderInput<'ToolUse'> | RenderInput<'ToolResult'>, diff: NonNullable<ReturnType<typeof shellDiff>>, open: boolean, ctx: CardCtx) => {
+  const el = $.ui.resolve(e)
+  const reach = await linkReach($, ctx.probes, ctx.style)
+  return renderDiffOutput(el, ctx.surfaced({ ...ctx.style, pressPreview: e.surface === 'terminal' }, e, reach), diff, folder($, el, await read($, unfolded), reach.marks, ctx.style.folds === 'open'), e.props.tool_use_id, e.viewport?.columns, open)
+}
+
+const groupedDiff = async ($: EngineInterface, e: RenderInput<'ToolUse'>, grouped: boolean, dotDark: boolean, ctx: CardCtx) => {
+  const diff = grouped ? shellDiff(ctx.style, e.props) : undefined
+  if (!diff) return undefined
+  const el = $.ui.resolve(e)
+  const cmd = renderExpandedCall(el, { ...ctx.style, dotDark }, e.props, false, e.viewport?.columns)
+  return cmd ? <el.Box flexDirection="column">{cmd}{await drawShellDiff($, e, diff, true, ctx)}</el.Box> : undefined
+}
+
+const resultDiff = async ($: EngineInterface, e: RenderInput<'ToolResult'>, skip: boolean, ctx: CardCtx) => {
+  const diff = skip ? undefined : shellDiff(ctx.style, e.props)
+  if (!diff) return undefined
+  await locate($, ctx.style)
+  return drawShellDiff($, e, diff, expandedRow(e.props), ctx)
+}
+
+type EditsCtx = CardCtx & { above: (output: unknown) => Promise<RenderElement | null>; notes: (edits: NonNullable<ReturnType<typeof bashEdits>>) => string[] }
+
+const shellEditsCard = async ($: EngineInterface, e: RenderInput<'ToolResult'>, ctx: EditsCtx) => {
+  const edits = e.props.tool === 'Bash' && !e.props.isErrored ? bashEdits(e.props.output) : undefined
+  if (!edits) return undefined
+  await locate($, ctx.style)
+  const el = $.ui.resolve(e)
+  const above = await ctx.above(withoutBashEdits(e.props.output))
+  const reach = await linkReach($, ctx.probes, ctx.style)
+  const drawn = renderBashEdits(el, ctx.surfaced({ ...ctx.style, pressPreview: e.surface === 'terminal' }, e, reach), edits, folder($, el, await read($, unfolded), reach.marks, ctx.style.folds === 'open'), e.props.tool_use_id, above !== null, ctx.notes(edits), e.viewport?.columns)
+  return above === null ? drawn : <el.Box flexDirection="column">{above}{drawn}</el.Box>
+}
+
 const localeOf = async ($: EngineInterface, asked?: string): Promise<string> => asked ?? (await $.env.get('LC_ALL').catch(() => undefined)) ?? (await $.env.get('LANG').catch(() => undefined)) ?? ''
+
+const ownPrompt = (props: RenderPropsOf['UserMessage']): boolean => {
+  const kind = props.origin.kind
+  return kind === 'composer' || kind === 'bridge' || ((kind === 'unclassified' || kind === 'sdk') && !props.from && !props.task)
+}
+
+const NAV_READ_MS = 100
+
+const readSession = ($: EngineInterface, nav: Nav, read: { busy: boolean }) => {
+  if (read.busy) return
+  read.busy = true
+  $.clock.after(NAV_READ_MS, () => void $.session.messages().then(entries => void (nav.spots = spotsOf(entries)), () => undefined).finally(() => (read.busy = false)))
+}
+
+const scrollNav = ($: EngineInterface, nav: Nav, read: { busy: boolean }, way: NavWay) => {
+  const step = navPress(nav, way)
+  if (!step) return readSession($, nav, read)
+  const mark = nav.presses
+  void $.ui.scroll('to' in step ? { to: { requestId: step.to }, block: 'start' } : { to: { requestId: step.reveal }, block: step.block }).then(
+    moved => (moved.deny ? navRefused(nav, mark) : navConfirmed(nav, mark)),
+    () => navRefused(nav, mark),
+  )
+}
+
+const navBand = ($: EngineInterface, e: RenderInput<'AbovePrompt', 'terminal'>, nav: Nav, read: { busy: boolean }, below: RenderElement): RenderElement => {
+  const { Box, Button } = $.ui.resolve(e)
+  return (
+    <Box flexDirection="column">
+      {below.type === 'engine' ? null : below}
+      <Box justifyContent="flex-end" columnGap={1}>
+        <Button key="nav-up" label="▲" hotkey="k" onPress={() => scrollNav($, nav, read, 'up')} />
+        <Button key="nav-down" label="▼" hotkey="j" onPress={() => scrollNav($, nav, read, 'down')} />
+      </Box>
+    </Box>
+  )
+}
 
 export const register: Register = (on, options) => {
   pastes.items.clear()
@@ -1160,6 +1251,17 @@ export const register: Register = (on, options) => {
     shellCommands.set(id, command)
     if (shellCommands.size > 500) shellCommands.delete(shellCommands.keys().next().value!)
   }
+  if (style.messageNav && (!style.surfaces || style.surfaces.includes('terminal'))) {
+    const nav = newNav()
+    const read = { busy: false }
+    on('ui.render', { component: ['UserMessage', 'AssistantMessage', 'ToolUse', 'ToolGroup', 'ToolResult'], surface: 'terminal' }, async ($, e, next) => {
+      const key = e.component === 'UserMessage' || e.component === 'AssistantMessage' ? textKey(e.props.text) : toolKey(e.component === 'ToolGroup' ? (e.props.calls[0]?.tool_use_id ?? e.requestId) : e.props.tool_use_id)
+      if (noteSeen(nav, e.requestId, key, e.props.onScreen, e.component === 'AssistantMessage' || (e.component === 'UserMessage' && ownPrompt(e.props)))) readSession($, nav, read)
+      return next(e)
+    })
+    on('ui.render', { component: 'AbovePrompt', surface: 'terminal' }, async ($, e, next) =>
+      e.props.hasSurvey || e.viewport?.isFullscreen !== true || e.props.view.agentId !== undefined ? next(e) : navBand($, e, nav, read, await next(e)))
+  }
   if (style.planStyle !== 'off') on('ui.render', { component: 'ToolResult', ...here }, async ($, e, next) => (await planRow($, e, style, { probes, latex, pathChecks, surfaced: forSurface })) ?? next(e))
   let firstEdit: string | undefined
   const runs: Runs = { watch: { running: new Set(), done: new Set(), dropped: new Set() }, blinker, checks: pathChecks, style }
@@ -1192,23 +1294,24 @@ export const register: Register = (on, options) => {
     const drawn = forSurface(style, e, await linkReach($, probes, style))
     const grouped = expandedCalls.has(e.props.tool_use_id)
     if (!grouped && !expandedRow(e.props)) return renderToolRow($.ui.resolve(e), { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, [e.props.input]))), dotDark }, e.props, e.viewport?.columns)
-    return renderExpandedCall($.ui.resolve(e), { ...style, dotDark }, e.props, grouped, e.viewport?.columns) ?? next(e)
+    return (await groupedDiff($, e, grouped, dotDark, { style, probes, surfaced: forSurface })) ?? renderExpandedCall($.ui.resolve(e), { ...style, dotDark }, e.props, grouped, e.viewport?.columns) ?? next(e)
   })
   if (toolRowsOn) {
     on('ui.render', { component: 'ToolResult', ...here }, async ($, e, next) => {
       const cards = (): Style => ({ ...style, pressPreview: e.surface === 'terminal' })
       if ((e.props.tool === 'Edit' || e.props.tool === 'Write') && !e.props.isErrored) return (await fileCard($, $.ui.resolve(e), e.props.output, e.props.tool_use_id, style, probes, cards, e.viewport?.columns)) ?? next(e)
-      const edits = e.props.tool === 'Bash' && !e.props.isErrored ? bashEdits(e.props.output) : undefined
-      if (edits) {
-        await locate($, style)
-        const el = $.ui.resolve(e)
-        const output = withoutBashEdits(e.props.output)
-        const above = !showsAbove(e.props, output) ? null : quiet ? renderShellResult(el, style, output) : await next({ ...e, props: { ...e.props, output } })
-        firstEdit ??= e.props.tool_use_id
-        const notes = editNotes(edits, firstEdit === e.props.tool_use_id, shellCommands.get(e.props.tool_use_id))
-        const drawn = renderBashEdits(el, forSurface(cards(), e, await linkReach($, probes, style)), edits, folder($, el, await read($, unfolded), (await linkReach($, probes, style)).marks, style.folds === 'open'), e.props.tool_use_id, above !== null, notes, e.viewport?.columns)
-        return above === null ? drawn : <el.Box flexDirection="column">{above}{drawn}</el.Box>
+      const ctx: EditsCtx = {
+        style,
+        probes,
+        surfaced: forSurface,
+        above: async output => (!showsAbove(e.props, output) ? null : quiet ? renderShellResult($.ui.resolve(e), style, output) : await next({ ...e, props: { ...e.props, output } })),
+        notes: edits => {
+          firstEdit ??= e.props.tool_use_id
+          return editNotes(edits, firstEdit === e.props.tool_use_id, shellCommands.get(e.props.tool_use_id))
+        },
       }
+      const card = (await shellEditsCard($, e, ctx)) ?? (await resultDiff($, e, quietRow(expandedRow(e.props)) && rowOnly(e.props.tool_use_id), ctx))
+      if (card) return card
       if (!quietRow(expandedRow(e.props))) return tintedResult($, e, style, () => next(e))
       await locate($, style)
       const el = $.ui.resolve(e)
@@ -1234,7 +1337,8 @@ export const register: Register = (on, options) => {
     return started
   })
 
-  on('config.set', { key: 'prismantis.desktopColors' }, async ($, e, next) => {
+  on('config.set', async ($, e, next) => {
+    if (!ownRow($.plugin.name, e.key, 'desktopColors')) return next(e)
     const written = await next(e)
     if ('value' in written && options.desktopColors === 'match' && written.value !== 'match') await clearDesktop($)
     return written
@@ -1414,9 +1518,7 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'UserMessage', ...here }, async ($, e, next) => {
-    const kind = e.props.origin.kind
-    const own = kind === 'composer' || kind === 'bridge' || ((kind === 'unclassified' || kind === 'sdk') && !e.props.from && !e.props.task)
-    if (!own) return next(e)
+    if (!ownPrompt(e.props)) return next(e)
     const at = style.clock === 'off' ? undefined : sentAt(await read($, sent), e.props.text, await firstDrawn($, e.requestId))
     const time = at === undefined ? undefined : clockText(at, await $.clock.now(), style.clock)
     if (style.promptStyle === 'off') return withPromptCopy($, $.ui.resolve(e), style, e.props.text, e.requestId, await (time === undefined ? next(e) : next({ ...e, props: { ...e.props, text: `[${time}] ${e.props.text}` } })))

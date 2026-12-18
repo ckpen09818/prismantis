@@ -12,6 +12,56 @@ var graphemes = (s) => [...segmenter.segment(s)].map((g) => g.segment);
 var cells = (s) => /^[ -~]*$/.test(s) ? [...s] : graphemes(s).flatMap((g) => WIDE.test(g) ? [g, ""] : [g]);
 var ZERO = /^[\p{M}\p{Default_Ignorable_Code_Point}]+$/u;
 var width = (s) => /^[ -~]*$/.test(s) ? s.length : s.length === 1 ? ZERO.test(s) ? 0 : WIDE.test(s) ? 2 : 1 : graphemes(s).reduce((w, g) => ZERO.test(g) ? w : w + (WIDE.test(g) ? 2 : 1), 0);
+var CJK = /[ᄀ-ᅟ⺀-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠𠀀-𿿽]/u;
+var NO_LINE_START = /^[、。，．：；？！）］｝〕〉》」』】〙〗〟’”｠»ーぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ々〻・…‥〜～)\]},.:;!?%]$/u;
+var NO_LINE_END = /^[（［｛〔〈《「『【〘〖〝‘“｟«([{]$/u;
+var HANGUL = /\p{Script=Hangul}/u;
+var BETWEEN_LETTERS = new RegExp(`(?!${HANGUL.source})${CJK.source}`, "u");
+var kinsoku = (prev, next) => NO_LINE_START.test(next) || NO_LINE_END.test(prev);
+var breaksBefore = (prev, next) => (CJK.test(prev) || CJK.test(next)) && !HANGUL.test(prev) && !HANGUL.test(next) && !kinsoku(prev, next);
+var breakUnits = (word, at) => {
+  if (!CJK.test(word)) return [{ index: at, text: word }];
+  const out = [];
+  let start = 0;
+  let pos = 0;
+  let prev = "";
+  for (const g of graphemes(word)) {
+    if (prev && breaksBefore(prev, g)) {
+      out.push({ index: at + start, text: word.slice(start, pos) });
+      start = pos;
+    }
+    pos += g.length;
+    prev = g;
+  }
+  out.push({ index: at + start, text: word.slice(start) });
+  return out;
+};
+var splitLong = (text, from, end, w, out) => {
+  const cjk = CJK.test(text.slice(from, end));
+  let start = from;
+  let size = width(text.slice(from, end));
+  let cut = from;
+  let taken = 0;
+  let back = from;
+  let prev = "";
+  for (const g of graphemes(text.slice(from, end))) {
+    const step = width(g);
+    if (cut > start && taken + step > w) {
+      const at = cjk && back > start && kinsoku(prev, g) && width(text.slice(back, cut)) + step <= w ? back : cut;
+      const head = width(text.slice(start, at));
+      out.push([start, at]);
+      start = at;
+      size -= head;
+      taken -= head;
+      if (size <= w) break;
+    }
+    back = cut;
+    cut += g.length;
+    taken += step;
+    prev = g;
+  }
+  return start;
+};
 var wrapRanges = (text, w) => {
   const br = text.indexOf("\n");
   if (br >= 0) return [...wrapRanges(text.slice(0, br), w), ...wrapRanges(text.slice(br + 1), w).map(([a, b]) => [a + br + 1, b + br + 1])];
@@ -19,29 +69,16 @@ var wrapRanges = (text, w) => {
   const out = [];
   let line2;
   let used = 0;
-  for (const word of text.matchAll(/\S+/g)) {
+  for (const word of [...text.matchAll(/\S+/g)].flatMap((m) => breakUnits(m[0], m.index))) {
     let start = word.index;
-    const end = start + word[0].length;
-    let size = width(word[0]);
-    if (size > w) {
+    const end = start + word.text.length;
+    if (width(word.text) > w) {
       if (line2) out.push(line2);
       line2 = void 0;
-      let cut = start;
-      let taken = 0;
-      for (const g of graphemes(text.slice(start, end))) {
-        const step = width(g);
-        if (cut > start && taken + step > w) {
-          out.push([start, cut]);
-          start = cut;
-          size -= taken;
-          taken = 0;
-          if (size <= w) break;
-        }
-        cut += g.length;
-        taken += step;
-      }
+      start = splitLong(text, start, end, w, out);
     }
     if (start === end) continue;
+    const size = width(text.slice(start, end));
     const joined2 = line2 ? used + width(text.slice(line2[1], start)) + size : Infinity;
     if (line2 && joined2 <= w) {
       line2 = [line2[0], end];
@@ -55,6 +92,7 @@ var wrapRanges = (text, w) => {
   if (line2) out.push(line2);
   return out.length ? out : [[0, 0]];
 };
+var IDEOGRAPHIC = new RegExp(`(${CJK.source})`, "u");
 
 // ../plugin/hooks/markdown.ts
 var FIGURE_ROLES = ["accent", "warn", "ok", "note", "dim", "strong"];
@@ -185,6 +223,9 @@ var remember = (cache, key, make, limit = 200) => {
   keptTotals.set(cache, { size: cache.size, chars });
   return value;
 };
+var IN_WORD = Uint8Array.from({ length: 128 }, (_, code) => code === 36 || code === 95 || code >= 48 && code <= 57 || code >= 65 && code <= 90 || code >= 97 && code <= 122 ? 1 : 0);
+var SPACE = 2;
+var KIND = Uint8Array.from({ length: 128 }, (_, code) => /\w/.test(String.fromCharCode(code)) ? 1 : /\s/.test(String.fromCharCode(code)) ? SPACE : 0);
 var BOX_INDENT = 2;
 var SHELL_FRAME = BOX_INDENT + 4;
 
@@ -1311,7 +1352,7 @@ function parseStyleProps(propsStr) {
   return props;
 }
 var ARROW_REGEX = /^(<)?(-->|-.->|==>|---|-\.-|===)(?:\|([^|]*)\|)?/;
-var TEXT_ARROW_REGEX = /^(<)?(--|-\.|==)\s+(.+?)\s+(-->|---|\.\->|-\.\-|==>|===)/;
+var TEXT_ARROW_REGEX = /^(<)?(--|-\.|==)\s*(.+?)\s*(-->|---|\.\->|-\.\-|==>|===)/;
 var NODE_PATTERNS = [
   // Triple delimiters (must be first)
   { regex: /^((?:\w|-(?![-.>]))+)\(\(\((.+?)\)\)\)/, shape: "doublecircle" },
@@ -2028,9 +2069,9 @@ function determineStartAndEndDir(edge, graphDirection) {
   return dirEquals(d, LowerRight) ? graphDirection === "LR" ? (preferredDir = Down, preferredOppositeDir = Left, alternativeDir = Right, alternativeOppositeDir = Up) : (preferredDir = Right, preferredOppositeDir = Up, alternativeDir = Down, alternativeOppositeDir = Left) : dirEquals(d, UpperRight) ? graphDirection === "LR" ? (preferredDir = Up, preferredOppositeDir = Left, alternativeDir = Right, alternativeOppositeDir = Down) : (preferredDir = Right, preferredOppositeDir = Down, alternativeDir = Up, alternativeOppositeDir = Left) : dirEquals(d, LowerLeft) ? graphDirection === "LR" ? (preferredDir = Down, preferredOppositeDir = Down, alternativeDir = Left, alternativeOppositeDir = Up) : (preferredDir = Left, preferredOppositeDir = Up, alternativeDir = Down, alternativeOppositeDir = Right) : dirEquals(d, UpperLeft) ? graphDirection === "LR" ? (preferredDir = Down, preferredOppositeDir = Down, alternativeDir = Left, alternativeOppositeDir = Down) : (preferredDir = Right, preferredOppositeDir = Right, alternativeDir = Up, alternativeOppositeDir = Right) : isBackwards ? graphDirection === "LR" && dirEquals(d, Left) ? (preferredDir = Down, preferredOppositeDir = Down, alternativeDir = Left, alternativeOppositeDir = Right) : graphDirection === "TD" && dirEquals(d, Up) ? (preferredDir = Right, preferredOppositeDir = Right, alternativeDir = Up, alternativeOppositeDir = Down) : (preferredDir = d, preferredOppositeDir = getOpposite(d), alternativeDir = d, alternativeOppositeDir = getOpposite(d)) : (preferredDir = d, preferredOppositeDir = getOpposite(d), alternativeDir = d, alternativeOppositeDir = getOpposite(d)), [preferredDir, preferredOppositeDir, alternativeDir, alternativeOppositeDir];
 }
 function determinePath(graph, edge) {
-  let sourceSg = getNodeSubgraph(graph, edge.from), targetSg = getNodeSubgraph(graph, edge.to), effectiveDir = sourceSg && sourceSg === targetSg && sourceSg.direction ? sourceSg.direction : graph.config.graphDirection, [preferredDir, preferredOppositeDir, alternativeDir, alternativeOppositeDir] = determineStartAndEndDir(edge, effectiveDir), prefFrom = gridCoordDirection(edge.from.gridCoord, preferredDir), prefTo = gridCoordDirection(edge.to.gridCoord, preferredOppositeDir), preferredPath = getPath(graph.grid, prefFrom, prefTo), altFrom = gridCoordDirection(edge.from.gridCoord, alternativeDir), altTo = gridCoordDirection(edge.to.gridCoord, alternativeOppositeDir), alternativePath = getPath(graph.grid, altFrom, altTo);
+  let sourceSg = getNodeSubgraph(graph, edge.from), targetSg = getNodeSubgraph(graph, edge.to), effectiveDir = sourceSg && sourceSg === targetSg && sourceSg.direction ? sourceSg.direction : graph.config.graphDirection, [preferredDir, preferredOppositeDir, alternativeDir, alternativeOppositeDir] = determineStartAndEndDir(edge, effectiveDir), prefFrom = gridCoordDirection(edge.from.gridCoord, preferredDir), prefTo = gridCoordDirection(edge.to.gridCoord, preferredOppositeDir), preferredPath = getPath(graph.grid, prefFrom, prefTo), altFrom = gridCoordDirection(edge.from.gridCoord, alternativeDir), altTo = gridCoordDirection(edge.to.gridCoord, alternativeOppositeDir), alternativePath = getPath(graph.grid, altFrom, altTo), twin = graph.edges.find((e) => e.from === edge.to && e.to === edge.from && e.path.length > 0)?.path, retraces = (path) => !!twin && path.length === twin.length && path.every((p, i) => p.x === twin[twin.length - 1 - i].x && p.y === twin[twin.length - 1 - i].y);
   if (preferredPath !== null && alternativePath !== null) {
-    preferredPath = mergePath(preferredPath), alternativePath = mergePath(alternativePath), preferredPath.length <= alternativePath.length ? (edge.startDir = preferredDir, edge.endDir = preferredOppositeDir, edge.path = preferredPath) : (edge.startDir = alternativeDir, edge.endDir = alternativeOppositeDir, edge.path = alternativePath);
+    preferredPath = mergePath(preferredPath), alternativePath = mergePath(alternativePath), retraces(alternativePath) || !retraces(preferredPath) && preferredPath.length <= alternativePath.length ? (edge.startDir = preferredDir, edge.endDir = preferredOppositeDir, edge.path = preferredPath) : (edge.startDir = alternativeDir, edge.endDir = alternativeOppositeDir, edge.path = alternativePath);
     return;
   }
   if (preferredPath !== null) {
@@ -2045,20 +2086,30 @@ function determinePath(graph, edge) {
 }
 function determineLabelLine(graph, edge) {
   if (edge.text.length === 0) return;
-  let lenLabel = edge.text.length, pathLen = edge.path.length, isVerticalFlow = graph.config.graphDirection === "TD", segments = [];
+  let lenLabel = Math.max(...edge.text.split(`
+`).map((l) => l.length)), pathLen = edge.path.length, isVerticalFlow = graph.config.graphDirection === "TD", segments = [];
   for (let i = 1; i < pathLen; i++) {
-    let p1 = edge.path[i - 1], p2 = edge.path[i], line2 = [p1, p2], width2 = calculateLineWidth(graph, line2), isVertical = p1.x === p2.x;
-    segments.push({ line: line2, width: width2, index: i, isVertical });
+    let p1 = edge.path[i - 1], p2 = edge.path[i], line2 = [p1, p2], width22 = calculateLineWidth(graph, line2), isVertical = p1.x === p2.x;
+    segments.push({ line: line2, width: width22, index: i, isVertical });
   }
-  let suitableSegments = segments.filter((s) => s.width >= lenLabel && s.index > 1), largestLine;
+  let stacked2 = edge.text.includes(`
+`), rows2 = (s) => Array.from({ length: Math.abs(s.line[0].y - s.line[1].y) + 1 }, (_, i) => graph.rowHeight.get(Math.min(s.line[0].y, s.line[1].y) + i) ?? 0).reduce((a, b) => a + b, 0), cramped = (s) => s.isVertical && (stacked2 || rows2(s) < 4), suitableSegments = segments.filter((s) => s.width >= lenLabel && s.index > 1 && !cramped(s)), largestLine;
   if (suitableSegments.length > 0)
     suitableSegments.sort((a, b) => b.index - a.index), largestLine = suitableSegments[0].line;
   else {
-    let fallbackSegments = segments.filter((s) => s.width >= lenLabel);
-    fallbackSegments.length > 0 ? (fallbackSegments.sort((a, b) => b.index - a.index), largestLine = fallbackSegments[0].line) : (segments.sort((a, b) => b.width - a.width), largestLine = segments[0]?.line ?? [edge.path[0], edge.path[1]]);
+    let fitting = segments.filter((s) => s.width >= lenLabel), unstacked = fitting.filter((s) => !cramped(s)), fallbackSegments = unstacked.length > 0 ? unstacked : fitting;
+    if (fallbackSegments.length > 0)
+      fallbackSegments.sort((a, b) => b.index - a.index), largestLine = fallbackSegments[0].line;
+    else {
+      let inner = segments.filter((s) => s.index > 1 && s.index < pathLen - 1 && !cramped(s)), pool = inner.length > 0 ? inner : segments;
+      pool.sort((a, b) => b.width - a.width), largestLine = pool[0]?.line ?? [edge.path[0], edge.path[1]];
+    }
   }
-  let minX = Math.min(largestLine[0].x, largestLine[1].x), maxX = Math.max(largestLine[0].x, largestLine[1].x), middleX = minX + Math.floor((maxX - minX) / 2), current = graph.columnWidth.get(middleX) ?? 0;
-  graph.columnWidth.set(middleX, Math.max(current, lenLabel + 2)), edge.labelLine = [largestLine[0], largestLine[1]];
+  let minX = Math.min(largestLine[0].x, largestLine[1].x), maxX = Math.max(largestLine[0].x, largestLine[1].x), mid = minX + Math.floor((maxX - minX) / 2), placed = graph.nodes.filter((n) => n.gridCoord).map((n) => n.gridCoord.x), end = (x) => minX !== maxX && (x === minX || x === maxX), border = (x) => placed.some((p) => x === p || x === p + 2), cost = (x) => (x === mid && !border(x) ? -1 : border(x) ? 4 : placed.some((p) => x === p + 1) ? 2 : end(x) ? 1 : 0) * 1e3 + Math.abs(x - mid), middleX = Array.from({ length: maxX - minX + 1 }, (_, i) => minX + i).sort((a, b) => cost(a) - cost(b))[0], current = graph.columnWidth.get(middleX) ?? 0;
+  graph.columnWidth.set(middleX, Math.max(current, lenLabel + 2));
+  let width2 = (x) => graph.columnWidth.get(x) ?? 0, between = (from, to) => Array.from({ length: Math.max(0, to - from - 1) }, (_, i) => width2(from + 1 + i)).reduce((a, b) => a + b, 0), span = () => minX === maxX ? width2(minX) : width2(minX) - Math.floor(width2(minX) / 2) + between(minX, maxX) + Math.floor(width2(maxX) / 2), [prev, last] = edge.path.slice(-2), intoLabel = !!prev && !!last && last.x < prev.x && largestLine.some((p) => p.x === last.x && p.y === last.y), room = lenLabel + (minX !== maxX && intoLabel ? 4 : 2);
+  for (; span() < room; ) graph.columnWidth.set(middleX, width2(middleX) + 1);
+  edge.labelLine = [largestLine[0], largestLine[1]];
 }
 function calculateLineWidth(graph, line2) {
   let total = 0, startX = Math.min(line2[0].x, line2[1].x), endX = Math.max(line2[0].x, line2[1].x);
@@ -3007,14 +3058,14 @@ function setColumnWidth(graph, node) {
   }
   if (gc.y > 0) {
     let basePadding = graph.config.paddingY;
-    hasIncomingEdgeFromOutsideSubgraph(graph, node) && (basePadding += 4);
+    hasIncomingEdgeFromOutsideSubgraph(graph, node) && (basePadding += 4), basePadding = Math.max(basePadding, stackedSubgraphGap(graph, node));
     let current = graph.rowHeight.get(gc.y - 1) ?? 0;
     graph.rowHeight.set(gc.y - 1, Math.max(current, basePadding));
   }
 }
 function increaseGridSizeForPath(graph, path) {
   for (let c of path)
-    graph.columnWidth.has(c.x) || graph.columnWidth.set(c.x, Math.floor(graph.config.paddingX / 2)), graph.rowHeight.has(c.y) || graph.rowHeight.set(c.y, Math.floor(graph.config.paddingY / 2));
+    graph.columnWidth.has(c.x) || graph.columnWidth.set(c.x, Math.max(2, Math.floor(graph.config.paddingX / 2))), graph.rowHeight.has(c.y) || graph.rowHeight.set(c.y, Math.max(2, Math.floor(graph.config.paddingY / 2)));
 }
 function isNodeInAnySubgraph(graph, node) {
   return graph.subgraphs.some((sg) => sg.nodes.includes(node));
@@ -3036,6 +3087,28 @@ function isAncestorOrSelf2(candidate, target) {
 function getEffectiveDirection2(graph, node) {
   let sg = getNodeSubgraph(graph, node);
   return sg?.direction ? sg.direction : graph.config.graphDirection;
+}
+function subgraphDepth(sg) {
+  let depth = 0;
+  for (let s = sg; s; s = s.parent) depth++;
+  return depth;
+}
+var rootOf = /* @__PURE__ */ new WeakMap();
+function rootSubgraph(graph, node) {
+  if (rootOf.has(node)) return rootOf.get(node);
+  let sg = getNodeSubgraph(graph, node);
+  for (; sg?.parent; ) sg = sg.parent;
+  return rootOf.set(node, sg), sg;
+}
+function stackedSubgraphGap(graph, node) {
+  let root = rootSubgraph(graph, node), gc = node.gridCoord;
+  if (!root) return 0;
+  let mine = graph.nodes.filter((n) => n.gridCoord && rootSubgraph(graph, n) === root);
+  if (mine.some((n) => n.gridCoord.y < gc.y)) return 0;
+  let left = Math.min(...mine.map((n) => n.gridCoord.x)), right = Math.max(...mine.map((n) => n.gridCoord.x)) + 2, above = graph.nodes.filter((n) => n.gridCoord && n.gridCoord.y + 4 === gc.y && n.gridCoord.x <= right && n.gridCoord.x + 2 >= left && rootSubgraph(graph, n) !== root);
+  if (above.length === 0) return 0;
+  let below = Math.max(...above.map((n) => subgraphDepth(getNodeSubgraph(graph, n))));
+  return 4 * subgraphDepth(getNodeSubgraph(graph, node)) + (below > 0 ? 2 * below + 1 : 0);
 }
 function hasIncomingEdgeFromOutsideSubgraph(graph, node) {
   let nodeSg = getNodeSubgraph(graph, node);
@@ -3101,6 +3174,11 @@ function offsetDrawingForSubgraphs(graph) {
   }
 }
 function createMapping(graph) {
+  let firstEdge = /* @__PURE__ */ new Map();
+  for (let edge of graph.edges) {
+    let key = `${edge.from.name} ${edge.to.name}`, first = firstEdge.get(key);
+    first ? edge.text && ([first.text, edge.text] = [first.text ? `${first.text} / ${edge.text}` : edge.text, ""]) : firstEdge.set(key, edge);
+  }
   let dir = graph.config.graphDirection, highestPositionPerLevel = new Array(1e4).fill(0), nodesFound = /* @__PURE__ */ new Set(), initialRoots = [], targets = new Set(graph.edges.map((e) => e.to));
   for (let node of [...graph.nodes].sort((a, b) => Number(targets.has(a)) - Number(targets.has(b)))) {
     nodesFound.has(node.name) || initialRoots.push(node), nodesFound.add(node.name);

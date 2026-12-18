@@ -13,6 +13,106 @@ All notable changes to this project are documented here. The format follows [Kee
 - With `bubbleLabels: off`, the `promptSide: left` time and the avatar rows go with the labels; `small` shrinks the left-side `⬤ You` and the agent name's dot too. Claude's bubble keeps the theme accent unless `replyBorderColor` is set.
 - New option `sentImages`: `thumbnail` (the default) draws an image you pasted as a picture in your sent prompt, with a `⤢` button that opens it large in the zoom pane, Esc closes it; `text` keeps the `[Image #N]` tag. The picture comes from the preview you saw before sending, or from the image Claude Code attached when there was none, so it also works over ssh. It needs a terminal that draws images and a PNG of at most 2 MB; anything else stays text.
 
+## [0.55.1] - 2026-12-14
+
+Tree-style tool rows stay inside the window.
+
+### Fixed
+
+- With `toolStyle` set to `tree-dim` or `tree-bold`, a long tool row, or a group of calls drawn as one row, ends in `…` at the window edge instead of running past it. Thanks @hllqkb for the report, the cause and the fix ([#699](https://github.com/NahumLitvin/prismantis/pull/699)).
+
+## [0.55.0] - 2026-12-10
+
+Full-width prompts, diff colors in fenced blocks, and `/prismantis setup` saving again.
+
+### Added
+
+- `promptWidth`, `fit` by default: `full` draws a `bubble` or `framed` prompt across the whole width, with the same fill, frame color and `You ⬤` label, so each prompt marks where a turn starts when you scroll back. A long right-to-left prompt wraps at that full width too. It has a step in `/prismantis setup`. Thanks @pyrrej97 for the idea and the sketch ([#697](https://github.com/NahumLitvin/prismantis/pull/697)).
+
+### Fixed
+
+- A fenced `diff` block draws added and removed lines in the theme's diff green and red, the colors tool diffs use, instead of its number and flag colors. A theme with no diff colors keeps the old ones. Thanks @dorshinar for the report and the cause ([#696](https://github.com/NahumLitvin/prismantis/pull/696)).
+- `/prismantis setup` and `/prismantis theme` save to the `/config` row Claude Code names for prismantis, so they no longer fail with `no /config row with key prismantis.…` when two copies of prismantis load in one session. Thanks @inphic for the report ([#696](https://github.com/NahumLitvin/prismantis/pull/696)).
+
+## [0.54.0] - 2026-12-10
+
+Message navigation, diff cards for `git diff`, Slack app links and named file links.
+
+### Added
+
+- `messageNav`, off by default: in fullscreen, `▲` and `▼` at the right end of the band above the prompt scroll to the message before or after the one at the top of the screen, yours or Claude's. ctrl+x tab focuses them, and `k` and `j` press them. Thanks @bentzy ([#682](https://github.com/NahumLitvin/prismantis/pull/682)).
+- With `highlightOutput` on, `git diff` and `git show` output in a Bash result draws as diff cards, the same cards an Edit draws, with line numbers and the changed words marked. Output the cards can't place keeps the colored diff text, and a very large diff stops at a node budget with `… +N more files`. Thanks @samhvw8 ([#662](https://github.com/NahumLitvin/prismantis/pull/662)).
+- `slackTeams` takes `host=id` pairs, and a Slack message link to one of those hosts opens the message, or its thread, in the Slack app. The text and the copied link stay the web link. Thanks @tomerbr1 ([#664](https://github.com/NahumLitvin/prismantis/pull/664)).
+- `namedFileLinks`, off by default: a link to a file under your home folder shows only its name and still opens the file. A link outside home, or a label that names another file, still shows its target ([#664](https://github.com/NahumLitvin/prismantis/pull/664)).
+
+### Fixed
+
+- In the desktop app, a table cell of long Chinese or Japanese text with no spaces wraps inside its column instead of running over the next one and off the edge. Thanks @Boring206 for the report ([#686](https://github.com/NahumLitvin/prismantis/pull/686)).
+
+## [0.53.1] - 2026-12-10
+
+Flowchart edge fixes.
+
+### Fixed
+
+- Two edges in opposite directions between the same nodes each keep their own line, label and arrowhead, in every direction, so a request and response pair reads as a loop instead of one line with its labels written into each other. A long label on an edge routed back around the nodes sits on the long middle run, so the line leaving the box stays visible, and a label stays off a run too short to hold it and the arrowhead. Thanks @aav-sg for the report and the label idea ([#673](https://github.com/NahumLitvin/prismantis/pull/673)).
+- An inline label with no spaces, like `A -.optional.-> B`, `A --text--> B` or `A ==text==> B`, draws like its spaced form instead of dropping the edge and its target node. Thanks @Applemoon for the report ([#673](https://github.com/NahumLitvin/prismantis/pull/673)).
+
+## [0.53.0] - 2026-12-10
+
+Long prose can draw shaped into clauses, the bubble or framed prompt can sit on the left, and CJK text fills each line in the terminal.
+
+### Added
+
+- `proseStyle` (`off`, `shaped`, `clauses` or `highlight`, default `off`): long paragraphs and list items break on their joiners with indent guides, asides in parentheses dim, and words that flip the meaning (`not`, `never`, `unless`, `only`) stand out. `highlight` colors those words without breaking lines. Bold, italic, code, links, tables, quotes, math, mermaid and right-to-left text keep their drawing. `/prismantis setup prose` shows each style. Thanks @samhvw8 ([#676](https://github.com/NahumLitvin/prismantis/pull/676)).
+- `promptAlign` (`right` or `left`, default `right`): `left` draws your `bubble` or `framed` prompt on the left, under `⬤ You`, as wide as its text. `/prismantis setup more` has a "Prompt side" step. Thanks @dKustura ([#670](https://github.com/NahumLitvin/prismantis/pull/670)).
+
+### Changed
+
+- An edit to a long line marks the words that changed. Before, a line pair over the word-diff size limit, about 110 words a side, drew whole red and green blocks, which hit every long Markdown paragraph. Words both lines share at the start and end are dropped before the limit applies, so one changed phrase in a 2,000-word line still gets its marks, and the card builds faster. Thanks @samhvw8 ([#661](https://github.com/NahumLitvin/prismantis/pull/661)).
+- Chinese and Japanese text fills each line in the terminal. A line can break between any two CJK characters, never before closing punctuation like `，。）」` or after opening punctuation like `（「`. Table cells and text art follow the same rule. The desktop app and VS Code lay out text themselves and are unchanged. Thanks @Boring206 ([#649](https://github.com/NahumLitvin/prismantis/pull/649)).
+
+### Fixed
+
+- A date like `2026-12-07` or a datetime like `2026-12-07T13:36:31Z`, with or without seconds, a fraction or an offset, draws whole in the number color instead of coloring only the year. Thanks @lalli-oni for the report and the review ([#674](https://github.com/NahumLitvin/prismantis/pull/674)).
+- Changing an emoji or a combined character, like `😀` to `😁` or `café` to `cafè`, marks the whole character instead of half of it, and later tabs stay aligned. Thanks @samhvw8 ([#675](https://github.com/NahumLitvin/prismantis/pull/675)).
+
+## [0.52.1] - 2026-12-01
+
+Two flowchart drawing fixes.
+
+### Fixed
+
+- A left-to-right flowchart edge back to an earlier node, like `D --> A`, draws whole with its arrow at small padding, instead of going missing and leaving a stray `┬` inside the box. Thanks @yenteddy for the report ([#655](https://github.com/NahumLitvin/prismantis/pull/655)).
+- A subgraph stacked under another one keeps its title on its own row instead of drawing it over its first node, and two labeled edges between the same two nodes join their labels into one, like `reads / writes back`, instead of drawing them over each other. Thanks @SeungyeopShin for the report ([#656](https://github.com/NahumLitvin/prismantis/pull/656)).
+
+## [0.52.0] - 2026-12-01
+
+Tool results can draw in theme colors, shell edits draw one line per file, inline images can be taller, and the diagram hints can go once per session.
+
+### Added
+
+- `highlightOutput` (default off): tool results that are JSON, JSON lines or a unified diff draw in your theme's colors instead of plain text, MCP replies and `jq`, `curl` or `git diff` output included. Folded, a long minified line wraps to three colored rows; under ctrl+o minified JSON pretty-prints, and stays compact, still colored, when the pretty form would outgrow the expanded rows. Diffs use `diffAdded` and `diffRemoved`. Plain text, output with its own ANSI colors, stderr and failures keep Claude Code's drawing. Works in every `toolOutput` mode and needs `toolRows` on. Thanks @SirFrey ([#644](https://github.com/NahumLitvin/prismantis/pull/644)).
+- `imageSize` (`small`, `medium` or `large`, default `small`): sets the tallest a Markdown image on its own line draws in kitty and Ghostty, 20, 40 or 60 rows. The width cap does not change. Thanks @ibrahimozkn ([#650](https://github.com/NahumLitvin/prismantis/pull/650)).
+- `diagramHintsWhen` (`every` or `once`, default `every`): with `once`, the diagram and figure hints go only with the first prompt of a session, after a compaction and after `/clear`, so a long session carries about 630 tokens of them per compaction instead of about 63k. A change in pane width or LaTeX availability is still reported on the next prompt. Thanks @luysfernnando, and @Echo009 for the design ([#641](https://github.com/NahumLitvin/prismantis/pull/641)).
+- In a plain code block, a path inside a line links, not only a line that is wholly a path, like `Plan: D:\work\notes\plan.md, then review`. Thanks @Boring206 ([#631](https://github.com/NahumLitvin/prismantis/pull/631)).
+
+### Changed
+
+- A shell command that changes files (`sed -i`, a script, `git merge` or `pull`) draws one line per file under its output, like `Updated <path> +N −M`, `Created <path> (N lines)`, `Deleted` or `Renamed <old> → <new>`, instead of a diff card for each of the first five. In the merge from [#639](https://github.com/NahumLitvin/prismantis/issues/639) the turn goes from 224 rows to 31. `shellEdits: diffs` in `/config` keeps the old cards, and `/prismantis setup` shows both. Edit and Write results keep their diff cards. Thanks @Malorn44 ([#640](https://github.com/NahumLitvin/prismantis/pull/640)).
+- A color you set in `diffAddedColor` or `diffRemovedColor` tints diff lines in its own hue and chroma, so a soft mint or pink no longer comes out as a saturated green or red. Presets look the same. Thanks @allexxitthhyymmia ([#637](https://github.com/NahumLitvin/prismantis/pull/637)).
+
+### Fixed
+
+- Desktop app: a table shrinks to the reply card and wraps its cells instead of running past the reply, copy buttons on a reply's dark card draw as readable dark pills, and a `★ Insight ───` line no longer wraps. The terminal is unchanged. Thanks @eyaltam1971 ([#646](https://github.com/NahumLitvin/prismantis/pull/646)).
+- An MCP server whose name has an underscore, like `plugin_x_y`, reads `plugin_x_y tool` instead of the raw `mcp__plugin_x_y__tool`, and an MCP row with no path, URL or query shows its simple arguments after the name, like `(action: "list", per_page: 20)`. Thanks @SirFrey ([#644](https://github.com/NahumLitvin/prismantis/pull/644)).
+- An underscore between CJK letters, like `報告_v2版_最終稿.mp4`, stays in the word instead of turning into italics, so the file name shows whole and its path links. Thanks @Boring206 ([#629](https://github.com/NahumLitvin/prismantis/pull/629)).
+- A relative path with a digit right after a CJK letter, like `docs/第1章.md`, links once the file is found. Numbers in prose keep their color. Thanks @Boring206 ([#632](https://github.com/NahumLitvin/prismantis/pull/632)).
+- In WSL, a Windows drive path like `D:\work\notes\plan.md` links when the file is there, by checking it under `/mnt/d/`. Thanks @Boring206 ([#630](https://github.com/NahumLitvin/prismantis/pull/630)).
+- A flowchart with a long or two-line edge label draws every edge up to its box, instead of edges that stop about 20 cells short beside the label. Diagrams without such a label draw as before. Thanks @samhvw8 ([#643](https://github.com/NahumLitvin/prismantis/pull/643)).
+- Under `highlightOutput`, long JSON is drawn in full when expanded ([#654](https://github.com/NahumLitvin/prismantis/pull/654)).
+- The Codex README and the compatibility page give Codex 0.164.0 as the minimum for heading, list, quote and link colors ([#648](https://github.com/NahumLitvin/prismantis/pull/648)).
+
 ## [0.51.0] - 2026-11-24
 
 Prismantis works with Code Mode, and desktop tables fit the reply.

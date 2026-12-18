@@ -154,11 +154,59 @@ const PATH_LOOP = `  while (pq.length > 0) {
 `
 const GRID = /beautiful-mermaid\/src\/ascii\/grid\.ts$/
 const LEVELS = 'new Array(100).fill(0)'
+const PATH_ROW = 'Math.floor(graph.config.paddingY / 2)'
+const PATH_COLUMN = 'Math.floor(graph.config.paddingX / 2)'
 const ROOT_SCAN = `  for (const node of graph.nodes) {
     if (!nodesFound.has(node.name)) {`
 const ROOTS_FIRST = `  const targets = new Set(graph.edges.map(e => e.to))
   for (const node of [...graph.nodes].sort((a, b) => Number(targets.has(a)) - Number(targets.has(b)))) {
     if (!nodesFound.has(node.name)) {`
+const SUBGRAPH_OVERHEAD = `      basePadding += subgraphOverhead
+    }
+`
+const STACKED_GAP = `${SUBGRAPH_OVERHEAD}    basePadding = Math.max(basePadding, stackedSubgraphGap(graph, node))
+`
+const OUTSIDE_EDGE = 'function hasIncomingEdgeFromOutsideSubgraph('
+const STACKED_GAP_FN = `function subgraphDepth(sg: AsciiSubgraph | null): number {
+  let depth = 0
+  for (let s = sg; s; s = s.parent) depth++
+  return depth
+}
+
+const rootOf = new WeakMap<AsciiNode, AsciiSubgraph | null>()
+
+function rootSubgraph(graph: AsciiGraph, node: AsciiNode): AsciiSubgraph | null {
+  if (rootOf.has(node)) return rootOf.get(node)!
+  let sg = getNodeSubgraph(graph, node)
+  while (sg?.parent) sg = sg.parent
+  rootOf.set(node, sg)
+  return sg
+}
+
+function stackedSubgraphGap(graph: AsciiGraph, node: AsciiNode): number {
+  const root = rootSubgraph(graph, node)
+  const gc = node.gridCoord!
+  if (!root) return 0
+  const mine = graph.nodes.filter(n => n.gridCoord && rootSubgraph(graph, n) === root)
+  if (mine.some(n => n.gridCoord!.y < gc.y)) return 0
+  const left = Math.min(...mine.map(n => n.gridCoord!.x))
+  const right = Math.max(...mine.map(n => n.gridCoord!.x)) + 2
+  const above = graph.nodes.filter(n => n.gridCoord && n.gridCoord.y + 4 === gc.y && n.gridCoord.x <= right && n.gridCoord.x + 2 >= left && rootSubgraph(graph, n) !== root)
+  if (above.length === 0) return 0
+  const below = Math.max(...above.map(n => subgraphDepth(getNodeSubgraph(graph, n))))
+  return 4 * subgraphDepth(getNodeSubgraph(graph, node)) + (below > 0 ? 2 * below + 1 : 0)
+}
+
+`
+const MAPPING = 'export function createMapping(graph: AsciiGraph): void {\n'
+const SHARED_LABELS = `${MAPPING}  const firstEdge = new Map<string, AsciiGraph['edges'][number]>()
+  for (const edge of graph.edges) {
+    const key = \`\${edge.from.name} \${edge.to.name}\`
+    const first = firstEdge.get(key)
+    if (!first) firstEdge.set(key, edge)
+    else if (edge.text) [first.text, edge.text] = [first.text ? \`\${first.text} / \${edge.text}\` : edge.text, '']
+  }
+`
 const EDGE_ROUTING = /beautiful-mermaid\/src\/ascii\/edge-routing\.ts$/
 const LABEL_WIDTH = [
   [
@@ -179,11 +227,32 @@ const LABEL_WIDTH = [
   ],
   [
     '    const fallbackSegments = segments.filter(s => s.width >= lenLabel)\n',
-    "    const fitting = segments.filter(s => s.width >= lenLabel)\n    const unstacked = fitting.filter(s => !(stacked && s.isVertical))\n    const fallbackSegments = unstacked.length > 0 ? unstacked : fitting\n",
+    "    const fitting = segments.filter(s => s.width >= lenLabel)\n    const unstacked = fitting.filter(s => !cramped(s))\n    const fallbackSegments = unstacked.length > 0 ? unstacked : fitting\n",
   ],
   [
     '  const suitableSegments = segments.filter(s => s.width >= lenLabel && s.index > 1)\n',
-    "  const stacked = edge.text.includes('\\n')\n  const suitableSegments = segments.filter(s => s.width >= lenLabel && s.index > 1 && !(stacked && s.isVertical))\n",
+    "  const stacked = edge.text.includes('\\n')\n  const rows = (s: (typeof segments)[number]) => Array.from({ length: Math.abs(s.line[0].y - s.line[1].y) + 1 }, (_, i) => graph.rowHeight.get(Math.min(s.line[0].y, s.line[1].y) + i) ?? 0).reduce((a, b) => a + b, 0)\n  const cramped = (s: (typeof segments)[number]) => s.isVertical && (stacked || rows(s) < 4)\n  const suitableSegments = segments.filter(s => s.width >= lenLabel && s.index > 1 && !cramped(s))\n",
+  ],
+  [
+    `      segments.sort((a, b) => b.width - a.width)
+      largestLine = segments[0]?.line ?? [edge.path[0]!, edge.path[1]!]
+`,
+    `      const inner = segments.filter(s => s.index > 1 && s.index < pathLen - 1 && !cramped(s))
+      const pool = inner.length > 0 ? inner : segments
+      pool.sort((a, b) => b.width - a.width)
+      largestLine = pool[0]?.line ?? [edge.path[0]!, edge.path[1]!]
+`,
+  ],
+  [
+    '    if (preferredPath.length <= alternativePath.length) {\n',
+    '    if (retraces(alternativePath) || (!retraces(preferredPath) && preferredPath.length <= alternativePath.length)) {\n',
+  ],
+  [
+    '  let alternativePath = getPath(graph.grid, altFrom, altTo)\n',
+    `  let alternativePath = getPath(graph.grid, altFrom, altTo)
+  const twin = graph.edges.find(e => e.from === edge.to && e.to === edge.from && e.path.length > 0)?.path
+  const retraces = (path: GridCoord[]) => !!twin && path.length === twin.length && path.every((p, i) => p.x === twin[twin.length - 1 - i]!.x && p.y === twin[twin.length - 1 - i]!.y)
+`,
   ],
   [
     `  const middleX = minX + Math.floor((maxX - minX) / 2)
@@ -206,6 +275,7 @@ const NODE_ID_START = 'const NODE_PATTERNS'
 const NODE_ID_END = 'const CLASS_SHORTHAND_REGEX'
 const NODE_ID = '[\\w-]+'
 const NODE_ID_BEFORE_ARROW = '(?:\\w|-(?![-.>]))+'
+const TEXT_ARROW = '(--|-\\.|==)\\s+(.+?)\\s+('
 
 const PRISM_SOURCE = /prismjs\/components\/prism-[\w-]+\.js$/
 const PRISM_PATCHES = {
@@ -326,7 +396,18 @@ track(await build({
         const src = readFileSync(args.path, 'utf8')
         if (!src.includes(LEVELS)) throw new Error(`grid.ts no longer sizes its level table with ${LEVELS}`)
         if (!src.includes(ROOT_SCAN)) throw new Error('grid.ts no longer finds root nodes in declaration order')
-        return { contents: src.replace(LEVELS, 'new Array(10000).fill(0)').replace(ROOT_SCAN, ROOTS_FIRST), loader: 'ts' }
+        if (!src.includes(SUBGRAPH_OVERHEAD) || !src.includes(OUTSIDE_EDGE)) throw new Error('grid.ts no longer pads rows for subgraph borders the same way')
+        if (!src.includes(MAPPING)) throw new Error('grid.ts no longer declares createMapping the same way')
+        if (!src.includes(PATH_ROW) || !src.includes(PATH_COLUMN)) throw new Error('grid.ts no longer sizes edge path cells from half the padding')
+        const patched = src
+          .replace(LEVELS, 'new Array(10000).fill(0)')
+          .replace(ROOT_SCAN, ROOTS_FIRST)
+          .replace(PATH_ROW, `Math.max(2, ${PATH_ROW})`)
+          .replace(PATH_COLUMN, `Math.max(2, ${PATH_COLUMN})`)
+          .replace(SUBGRAPH_OVERHEAD, STACKED_GAP)
+          .replace(OUTSIDE_EDGE, STACKED_GAP_FN + OUTSIDE_EDGE)
+          .replace(MAPPING, SHARED_LABELS)
+        return { contents: patched, loader: 'ts' }
       })
       api.onLoad({ filter: EDGE_ROUTING }, args => {
         let src = readFileSync(args.path, 'utf8')
@@ -343,7 +424,9 @@ track(await build({
         if (start < 0 || end < 0) throw new Error('parser.ts no longer declares NODE_PATTERNS before CLASS_SHORTHAND_REGEX')
         const ids = src.slice(start, end)
         if (!ids.includes(NODE_ID)) throw new Error(`parser.ts node patterns no longer use ${NODE_ID}`)
-        return { contents: src.slice(0, start) + ids.replaceAll(NODE_ID, NODE_ID_BEFORE_ARROW) + src.slice(end), loader: 'ts' }
+        if (!src.includes(TEXT_ARROW)) throw new Error('parser.ts no longer matches a text label between arrow halves the same way')
+        const patched = src.slice(0, start) + ids.replaceAll(NODE_ID, NODE_ID_BEFORE_ARROW) + src.slice(end)
+        return { contents: patched.replace(TEXT_ARROW, TEXT_ARROW.replaceAll('\\s+', '\\s*')), loader: 'ts' }
       })
     },
   }],

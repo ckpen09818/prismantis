@@ -49,16 +49,19 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `pivotTable` | `transpose` (rows and columns swapped, periods down the side and metrics across), `off` (the default) | `off` |
 | `taskStyle` | `checks` (`[ ]` `[✓]`, done struck through), `ticks` (`○` `✓`), `box` (`□` `✓`), `progress` (ticks with a done-count bar) | `checks` |
 | `listMarker` | `dots` (`•` then `◦` nested), `dash` (`-` at every level, pastes as a markdown list) | `dots` |
+| `proseStyle` | `off` (the default, keeps prose as written), `shaped` (splits long sentences on explicit joiners with `│` indent guides, dims `(parenthetical asides)`, and colors semantic tokens), `clauses` (clause splitting and dimmed asides without extra word colors), `highlight` (semantic prose token colors without splitting clauses) | `off` |
 | `promptStyle` | `bubble`, `framed`, `wide`, `bar`, `chevron`, `off` | `bubble` |
 | `promptSide` | `right` (as wide as the text, at most three quarters of the window, under `You ⬤`), `left` (across the full width under `⬤ You`, like Claude's reply bubble, with the `clock` time beside `⬤ You`). Only for `promptStyle: bubble` | `right` |
 | `sentImages` | `thumbnail` (a pasted image shows as a picture in your sent prompt, with a `⤢` button that opens it large in a pane; Esc closes it), `text` (the `[Image #N]` tag as Claude Code draws it). Pictures need a terminal that draws images and a PNG of at most 2 MB | `thumbnail` |
+| `promptAlign` | `right`, `left` (the side of a `bubble` or `framed` prompt; other styles ignore it) | `right` |
+| `promptWidth` | `fit`, `full` (`full` draws a `bubble` or `framed` prompt across the whole width, keeping its fill, frame and label; other styles ignore it) | `fit` |
 | `replyStyle` | `auto` (`bubble` while `promptStyle` is `bubble`, else `off`), `bubble`, `solid`, `framed`, `off` | `auto` |
 | `bubbleLabels` | `large` (`⬤`), `small` (`●`), `off` (no labels) | `large` |
 | `clock` | `off`, `24h`, `12h` | `off` |
 | `headingStyle` | `banner`, `bold`, `underline`, `uppercase` | `banner` |
 | `highlightNumbers` | `true`, `false` | `true` |
 | `highlightPaths` | `true`, `false` | `true` |
-| `highlightOutput` | `true` (tool results that are JSON, JSON lines or a diff draw highlighted, a diff in the theme's diff colors, minified JSON pretty-printed under ctrl+o, and a result too large to show names its size and saved file in color; needs `toolRows`), `false` | `false` |
+| `highlightOutput` | `true` (tool results that are JSON, JSON lines or a diff draw highlighted, a diff as diff cards with the changed words marked, or in the theme's diff colors when the cards cannot read it, minified JSON pretty-printed under ctrl+o, and a result too large to show names its size and saved file in color; needs `toolRows`), `false` | `false` |
 | `fullPaths` | `true` (a path that opens on click shows as its absolute path, so `src/app.ts` reads `/work/app/src/app.ts`), `false` | `false` |
 | `folds` | `closed` (long blocks start folded to their first lines), `open` (they start whole, with `show less`) | `closed` |
 | `toolRows` | `true`, `false` | `true` |
@@ -66,6 +69,7 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `toolOutput` | `full`, `quiet`, `rows` | `full` |
 | `runningDot` | `ring` (a still `◌`), `blink` (`●` on and off every half second) | `ring` |
 | `unreadPrompts` | `true` (a prompt stays grey and blinks until the model starts on it), `false` | `false` |
+| `messageNav` | `true` (in fullscreen, `▲` and `▼` at the right end of the band above the prompt scroll to the message before or after the one at the top of the screen, yours or Claude's), `false` | `false` |
 | `copyButtons` | `true`, `false` | `true` |
 | `copyButtonStyle` | `dim`, `inline`, `hover`, `click` | `dim` |
 | `textCopyButtons` | `true`, `false` | `true` |
@@ -83,6 +87,8 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `pieStyle` | `round` (a circle with a legend), `bars` (one bar per slice) | `round` |
 | `imageSize` | `small` (20 rows), `medium` (40 rows), `large` (60 rows): the tallest a Markdown image draws in kitty and Ghostty, never wider than the terminal | `small` |
 | `latex` | `true`, `false` | `false` |
+| `slackTeams` | `host=id` pairs separated by commas, such as `acme.slack.com=T0123456789` or `acme.enterprise.slack.com=E0123456789`; a click on a message link to one of these hosts opens the Slack app, see [Links](appearance.md) | empty |
+| `namedFileLinks` | `true`, `false`; a `file://` link to a file under your home folder draws as its name alone and still opens on click, see [Links](appearance.md) | `false` |
 | `<token>Color` | any color, see below | theme |
 | `diffStyle` | `card` (rounded box, tinted lines), `full` (no box, lines tinted across the width), `marks` (no tint, colored `+` and `−` marks), `bar` (no tint, a colored `▌` before each changed line) | `card` |
 | `shellEdits` | `list` (one line per file a shell command changed, `Updated <path> +N −M`, then up to 3 more changed paths), `diffs` (a diff card per file) | `list` |
