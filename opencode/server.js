@@ -569,15 +569,25 @@ var HINT = [
 var showcaseText = (themes) => `
 # prismantis
 
-Colored markdown for Claude Code replies: **bold**, *italic*, ~~struck~~, \`inline code\`, a [link](https://github.com/NahumLitvin/prismantis) and a bare URL https://github.com/NahumLitvin/prismantis/issues, both clickable, numbers like 99.9% and 250ms, paths like ~/src/app.ts.
+Colored markdown for Claude Code replies: **bold**, *italic*, ~~struck~~, \`inline code\`, a [link](https://github.com/NahumLitvin/prismantis) and a bare URL https://github.com/NahumLitvin/prismantis/issues, both clickable, numbers like 99.9% and 250ms, dates like 2026-12-07, paths like ~/src/app.ts.
 
 Paths like ~/src/app.ts, ./README.md and /tmp/app.ts open on click in a terminal that draws hyperlinks, and so does a local link that shows its own path, like [/tmp/notes.md](file:///tmp/notes.md), while slash commands like /config stay text. A local link with any other name, like [notes](file:///tmp/notes.md), draws as its name and target, so it cannot hide where a click goes.
 
 Paths written without ./, like docs/guide/ or src/app.ts:42, and Windows paths like C:\\work\\plan.md link too, once a check finds them on disk; prose like and/or stays text. Set \`fullPaths\` in \`/config\` and each path that opens on click shows as its absolute path.
 
+Plain text logs keep their paths clickable:
+
+\`\`\`text
+Log written to /tmp/prismantis.log
+\`\`\`
+
 Programs and launchers stay plain text, so a click never runs one: ./install.sh, ~/Desktop/setup.command and /Applications/Calculator.app keep the path color without a link.
 
 Obsidian links that open a note open on click, like [a note](obsidian://open?vault=notes&file=todo), while one that writes, like [a new note](obsidian://new?vault=notes&name=x&content=y), and other app links like [diagnostics](ms-msdt:/id) stay text.
+
+With \`namedFileLinks\` on, a link to a file under your home folder like [the draft](file:///home/me/drafts/x.txt) shows its name alone.
+
+With \`slackTeams\` set, a Slack message link like [the release thread](https://example.slack.com/archives/C0123456789/p1700000000000100) opens in the Slack app.
 
 Code-shaped prose stays as written: f(*args, **kwargs), a link with parentheses [Foo_(bar)](https://en.wikipedia.org/wiki/Foo_(bar)), a file link [\`render.tsx\`](https://github.com/NahumLitvin/prismantis/blob/main/hooks/render.tsx) and **bold with *italic* inside**.
 
@@ -588,7 +598,7 @@ Code-shaped prose stays as written: f(*args, **kwargs), a link with parentheses 
 | \`/prismantis\` | This screen |
 | \`/prismantis theme <name>\` | Switch theme on the spot (\`/prismantis <name>\` works too), \`random\` for a new dark one now and each time the mod loads |
 | \`/prismantis copy\` | Copy the last reply, or \`copy code\` for its last code block |
-| \`/prismantis setup\` | Pick a theme and how prompts, replies, tables, code blocks and tool output look, from drawn samples; \`/prismantis setup more\` goes on to diffs, tool rows, headings, tasks, bubble labels, times, pie charts, the table extras, desktop app colors, plans and Code Mode scripts |
+| \`/prismantis setup\` | Pick a theme and how prompts, replies, tables, code blocks and tool output look, from drawn samples; \`/prismantis setup more\` goes on to diffs, tool rows, headings, tasks, bubble labels, prompt side and width, times, pie charts, the table extras, desktop app colors, plans and Code Mode scripts |
 | \`/config\` | Edit any option |
 
 > [!NOTE]
@@ -776,15 +786,19 @@ When a table holds metrics and periods \u2014 a column of names beside a header 
 
 Set \`listMarker\` to dash in \`/config\` and bullets draw as \`-\`, so a list you select with the mouse pastes as markdown.
 
+### Prose style
+
+Set \`proseStyle\` in \`/config\` to \`shaped\`, \`clauses\` or \`highlight\` to shape long paragraphs and list items: **Verdict:** keep the cache in memory because disk reads add 40ms of latency (measured on Vercel), so retries **never** stall unless the worker restarts.
+
 ### Your prompts
 
-Scroll up: what you typed sits on the right under \`You \u2B24\` and Claude's replies on the left under \`\u2B24 Claude\`, each in a bubble of its own, like a chat app. \`promptStyle\` switches to \`framed\`, \`wide\`, \`bar\`, \`chevron\` or \`off\` in \`/config\`, which also brings back the dot before Claude's replies; \`replyStyle\` picks \`solid\`, \`framed\` or \`off\` for Claude's side, and \`bubbleLabels\` draws both labels with a \`small\` dot or turns them \`off\`. Set \`clock\` to \`24h\` or \`12h\` and each prompt shows when you sent it, and each turn's last line when it finished. A paste of 4 lines or more draws in a double frame of its own, folded to one button that opens it as highlighted code.
+Scroll up: what you typed sits on the right under \`You \u2B24\` and Claude's replies on the left under \`\u2B24 Claude\`, each in a bubble of its own, like a chat app. \`promptStyle\` switches to \`framed\`, \`wide\`, \`bar\`, \`chevron\` or \`off\` in \`/config\`, which also brings back the dot before Claude's replies; \`replyStyle\` picks \`solid\`, \`framed\` or \`off\` for Claude's side, \`promptAlign\` set to \`left\` moves your bubble to the left under \`\u2B24 You\`, \`promptWidth\` set to \`full\` stretches it across the whole width, and \`bubbleLabels\` draws both labels with a \`small\` dot or turns them \`off\`. Set \`clock\` to \`24h\` or \`12h\` and each prompt shows when you sent it, and each turn's last line when it finished. A paste of 4 lines or more draws in a double frame of its own, folded to one button that opens it as highlighted code. Set \`messageNav\` in \`/config\` and fullscreen draws \`\u25B2\` and \`\u25BC\` at the right end of the band above the prompt: \`\u25B2\` scrolls back to the message before the one at the top of the screen, yours or Claude's, and \`\u25BC\` on to the next; ctrl+x tab focuses them, and \`k\` and \`j\` press them.
 
 ### Tool rows
 
-Tool calls draw as one line, dimmed on the right by default, and the file each one read or edited opens on click in a terminal that draws hyperlinks. Set \`toolStyle\` in \`/config\` to \`chat\`, \`tree-dim\`, \`tree-bold\` or \`classic\`. \`toolOutput: quiet\` in \`/config\` hides what Claude only read and says in plain words what each call did: \`Read src/app.ts lines 1\u201340\`, \`Searched src/ for "TODO"\`, and \`toolOutput: rows\` draws only the row of every call that worked. A call still running shows a still \`\u25CC\`; \`runningDot: blink\` makes it a \`\u25CF\` that blinks every half second, and \`unreadPrompts\` keeps each prompt you send grey and blinking until Claude starts on it, so one queued mid-turn stands out.
+Tool calls draw as one line, dimmed on the right by default, and the file each one read or edited opens on click in a terminal that draws hyperlinks. Set \`toolStyle\` in \`/config\` to \`chat\`, \`tree-dim\`, \`tree-bold\` or \`classic\`. \`toolOutput: quiet\` in \`/config\` hides what Claude only read and says in plain words what each call did: \`Read src/app.ts lines 1\u201340\`, \`Searched src/ for "TODO"\`, and \`toolOutput: rows\` draws only the row of every call that worked. A call still running shows a still \`\u25CC\`; \`runningDot: blink\` makes it a \`\u25CF\` that blinks every half second, and \`unreadPrompts\` keeps each prompt you send grey and blinking until Claude starts on it, so one queued mid-turn stands out. Set \`highlightOutput\` in \`/config\` and a tool result that is JSON, JSON lines or a diff, like an MCP server's reply or \`jq\` and \`git diff\` output, draws in the theme's code colors, a diff the cards can read as diff cards with the changed words marked and any other diff in its diff colors, with minified JSON pretty-printed once ctrl+o expands it. A result too large to show names its size and the file it was saved to in color, with the notes meant for Claude dimmed.
 
-Each edit draws as a diff card headed \`+N \u2212M\`: code highlighted in the file's language, added and removed lines on a tint of the theme's own green and red with the changed words in a deeper tint, kept readable in every theme, long lines wrapped, the first 20 lines and a \`+K more lines\` button that opens the rest, as does a click anywhere on the card. Files a shell command changes (\`sed -i\`, a script) get the same card, one per file, headed by its path. Set \`diffStyle\` in \`/config\` for the look: \`card\`, \`full\`, \`marks\` or \`bar\`.
+Each edit draws as a diff card headed \`+N \u2212M\`: code highlighted in the file's language, added and removed lines on a tint of the theme's own green and red with the changed words in a deeper tint, kept readable in every theme, long lines wrapped, the first 20 lines and a \`+K more lines\` button that opens the rest, as does a click anywhere on the card. Files a shell command changes (\`sed -i\`, a script, \`git merge\`) draw one line each, like Claude Code's own summary of a big change: \`Updated <path> +N \u2212M\`. Set \`shellEdits\` to \`diffs\` in \`/config\` to give each the same card instead, headed by its path. Set \`diffStyle\` in \`/config\` for the look: \`card\`, \`full\`, \`marks\` or \`bar\`.
 
 In Code Mode each script Claude runs draws as a code card above the tool calls it makes, highlighted as JavaScript, with a copy button and the lines past 30 folded behind \`+N more lines\`. Set \`scriptStyle\` in \`/config\` for the look: \`frame\`, \`rail\`, \`bar\` or \`chip\`.
 
@@ -829,6 +843,10 @@ A line that holds only a tag draws dim, so wrapper tags show the reply's structu
 </summary>
 
 ---
+
+\`\u2605 Insight \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\`
+
+A code span that ends in eight or more \`\u2500\` glyphs, like the line above, draws its run as a thin line in the desktop app, so it never wraps.
 
 ### Code
 
@@ -1105,6 +1123,8 @@ var setupSteps = (themes) => [
   { name: "lists", key: "listMarker", title: "List bullets", note: "How bullet list items draw. `dash` draws `-` at every level, so a list you select with the mouse pastes as a markdown list into Slack, GitHub or a doc.", options: ["dots", "dash"], sample: "- Parse the reply\n  - Find the lists\n- Draw it" },
   { name: "copy", key: "copyButtonStyle", title: "Copy buttons", note: "Where the copy buttons on tables, code, diagrams and replies sit. `dim` shows them as bare labels beside or above each block, dim until the pointer or the focus is on one. `inline` draws the same buttons in the accent color. `hover` puts a dim \u29C9 beside each block instead and shows its buttons only while the pointer is on that \u29C9, so they take no line; ctrl+x tab does not reach a hidden one, and the mobile app draws them inline. Needs `copyButtons` on.", options: ["dim", "inline", "hover"], sample: "" },
   { name: "labels", key: "bubbleLabels", title: "Bubble labels", note: "The `You \u2B24` label above your prompts and the `\u2B24 Claude` label above Claude's replies. `large` draws the \u2B24 as Claude Code does, `small` draws the dot \u25CF, `off` drops both labels and keeps the frames. `You` needs `promptStyle: bubble` or `framed`, `Claude` a `replyStyle` other than `off`.", options: ["large", "small", "off"], sample: "" },
+  { name: "prompt-side", key: "promptAlign", title: "Prompt side", note: "Which side your prompts sit on with `promptStyle: bubble` or `framed`. `right` puts them on the right like a chat app, under `You \u2B24`. `left` puts them on the left under `\u2B24 You`, still as wide as their text, on the same side as Claude's replies.", options: ["right", "left"], sample: "" },
+  { name: "prompt-width", key: "promptWidth", title: "Prompt width", note: "How wide your prompts draw with `promptStyle: bubble` or `framed`. `fit` keeps them as wide as their longest line, at most three quarters of the window. `full` draws them across the whole width with the same fill, frame and label, so each prompt marks where a turn starts when you scroll back.", options: ["fit", "full"], sample: "" },
   { name: "clock", key: "clock", title: "Times", note: "Whether your prompts show when you sent them and the line that closes each turn when it finished. A time from another day gets its date.", options: ["off", "24h", "12h"], sample: "" },
   { name: "pies", key: "pieStyle", title: "Pie charts", note: "How mermaid `pie` charts draw. `round` draws a smooth picture in kitty and Ghostty and text elsewhere, and falls back to bars in ascii mode, with more slices than the theme has distinct colors (mono always) or in a narrow terminal.", options: ["round", "bars"], sample: '```mermaid\npie title Time per reply stage\n    "Draw" : 9\n    "Paint" : 5\n    "Parse" : 3\n```' },
   { name: "status-matrix", key: "statusMatrix", title: "Status matrix", note: "How the status cells of a table draw: the column whose cells are things like \u2713, passed, failed or pending. `off` keeps tables as written. `color` draws them in theme colors, `summary` adds a count line under the table, and `group` also reorders rows by status and draws a heavy rule where the status changes.", options: ["color", "summary", "group", "off"], sample: "| Suite | Cases | Result |\n|:------|------:|:-------|\n| Unit | 412 | \u2713 |\n| Propagation | 88 | failed |\n| Smoke | 24 | pending |" },
@@ -1120,7 +1140,9 @@ var setupSteps = (themes) => [
   { name: "pivot-table", key: "pivotTable", title: "Pivot", note: "How a table of metrics and periods draws. `off` keeps tables as written. `transpose` swaps its rows and columns: a first column of metric labels beside a header of period labels, with at least 60% numbers and fewer rows than periods, draws with the periods as rows and the metrics as columns. It adds no totals and no averages, so a table copied as markdown keeps exactly what was written.", options: ["transpose", "off"], sample: "| Metric | Q1 | Q2 | Q3 | Q4 |\n|:-------|----:|----:|----:|----:|\n| Revenue | 120 | 148 | 162 | 190 |\n| Cost | 80 | 96 | 101 | 118 |\n| Margin | 40 | 52 | 61 | 72 |" },
   { name: "desktop", key: "desktopColors", title: "Desktop app colors", note: "Whether the Claude Code desktop app (Code tab) takes the theme too: its background, text, borders and accent. `match` paints it in the theme you picked, in light mode for a light theme, and needs Claude Code 2.1.324 or later. `off` leaves the app as it is, and going back to it restores the app's own look. The terminal and VS Code keep their colors either way.", options: ["match", "off"], sample: "**Bold**, `inline code` and a [link](https://example.com)." },
   { name: "plans", key: "planStyle", title: "Plans", note: "How a plan you approve in plan mode draws in the transcript. `off` keeps Claude Code's own plain text. `bare` draws it like a reply under Claude Code's header and saved-path line, with tables, code and diagrams, and a `copy plan` button for the whole markdown. `card` draws the same in a rounded frame, so a plan stands apart from replies. The approval dialog keeps Claude Code's look.", options: ["off", "bare", "card"], sample: "````plan\n## Plan: retry failed uploads\n\n| File | Change |\n|:-----|:-------|\n| src/upload.ts | retry 3 times |\n\n```ts\nconst retries = 3\n```\n````" },
-  { name: "scripts", key: "scriptStyle", title: "Code Mode scripts", note: "How a Code Mode script draws above the tool calls it makes. `frame` puts it in a rounded box with `Code \xB7 N lines` in the top border and the copy button at the top right. `rail` draws a colored `\u258C` before every line on a background. `bar` heads it with a filled strip that says whether it is running, done or failed. `chip` folds it to one line with its first line of code, which opens on a click. Needs `toolRows` on.", options: ["frame", "rail", "bar", "chip"], sample: "" }
+  { name: "scripts", key: "scriptStyle", title: "Code Mode scripts", note: "How a Code Mode script draws above the tool calls it makes. `frame` puts it in a rounded box with `Code \xB7 N lines` in the top border and the copy button at the top right. `rail` draws a colored `\u258C` before every line on a background. `bar` heads it with a filled strip that says whether it is running, done or failed. `chip` folds it to one line with its first line of code, which opens on a click. Needs `toolRows` on.", options: ["frame", "rail", "bar", "chip"], sample: "" },
+  { name: "shell-edits", key: "shellEdits", title: "Shell command edits", note: "How the files a shell command changed (`sed -i`, a script, `git merge`) draw under its row. `list` draws one line per file, like Claude Code's own summary of a big change: `Updated <path> +N \u2212M`, `Created`, `Deleted` or `Renamed`, then up to 3 more changed paths. `diffs` draws a diff card per file, as an edit draws. Needs `toolRows` on.", options: ["list", "diffs"], sample: "" },
+  { name: "prose", key: "proseStyle", title: "Prose style", note: "How paragraphs and list prose draw. `off` keeps prose as written. `shaped` splits long sentences on explicit joiners with `\u2502` indent guides, dims `(parenthetical asides)`, and colors semantic tokens. `clauses` splits clauses and dims asides without extra word colors. `highlight` colors semantic prose tokens without splitting clauses.", options: ["off", "shaped", "clauses", "highlight"], sample: "**Verdict:** Keep the cache in memory because disk reads add 40ms of latency (measured on Vercel), so retries **never** stall unless the worker restarts." }
 ];
 var ESSENTIAL_STEPS = 6;
 var SETUP_ESSENTIALS_DONE = `Essentials set. \`/prismantis setup more\` walks ${setupSteps([]).length - ESSENTIAL_STEPS} more styles, from diffs and headings to tables of test results, and \`/config\` has every option.`;
