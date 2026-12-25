@@ -11,11 +11,13 @@
 3. 兩邊必須取捨、或會改變個人功能的行為時，先把衝突清單列給使用者，由使用者決定，不自己選。
 4. 上游測試與個人功能的行為不一致時，改測試的預期，不改個人功能的行為。例如 Claude 標頭顏色維持主題 accent，不採用上游預設的橘色。
 
+合併要在獨立的 worktree 做，測過再用 `git merge --ff-only` 換到 live 資料夾：外掛是從 live 資料夾即時載入的，直接在裡面合併，開著的 session 會讀到帶衝突標記的程式碼。
+
 合併後第一步：
 
 ```bash
 scripts/check-personal.sh
-claude plugin validate . && claude plugin test .
+claude plugin validate plugin && npm --prefix scripts test
 ```
 
 `scripts/check-personal.sh` 檢查下表「辨識字串」是否還在對應檔案裡。它只能證明字串存在，行為仍要靠測試。新增功能時，同時更新這份清單和該腳本。
