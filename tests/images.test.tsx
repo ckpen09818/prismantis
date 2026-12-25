@@ -7,6 +7,7 @@ import { fitImage, imageFile } from '../hooks/latex'
 import { parse } from '../hooks/markdown'
 import { diagramPalette, PIE_ROW_PX } from '../hooks/mermaid'
 import { PRESETS } from '../hooks/presets'
+import { claudeAt } from './claude-version'
 import { startSession } from './clipboard-env'
 
 const PNG_160x80 = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABQAQAAAAC2JkOZAAAAFklEQVR42mNgGAWjYBSMglEwCgYeAAAGkAAB8Q2GVgAAAABJRU5ErkJggg=='
@@ -20,9 +21,10 @@ const reply = (text: string) => ({
   surface: 'terminal' as const,
 })
 
+const unix = (path: string) => path.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
+
 const files = (on: On, found: Record<string, string> = {}, kinds: Record<string, 'file' | 'other'> = {}) => {
   const reads: string[] = []
-  const unix = (path: string) => path.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   on('fs.stat', (_, e) => {
     const path = unix(e.path)
     return path in found || path in kinds ? { value: { kind: kinds[path] ?? 'file', size: ((found[path] ?? '').length * 3) / 4, mtimeMs: 0, isLink: false } } : { deny: `no such file ${path}` }
@@ -35,8 +37,11 @@ const files = (on: On, found: Record<string, string> = {}, kinds: Record<string,
   return reads
 }
 
-test('a local PNG on its own line draws as an image in kitty', async ($, on) => {
-  mock.env(on, KITTY)
+for (const [name, env] of [
+  ['kitty', KITTY],
+  ['iTerm2', { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.5.0', HOME: '/home/me' }],
+] as const) test(`a local PNG on its own line draws as an image in ${name}`, async ($, on) => {
+  mock.env(on, env)
   const reads = files(on, { '/home/me/shot.png': PNG_160x80 })
 
   const ui = await $.ui.mount(reply('Here:\n\n![the screenshot](~/shot.png)'))
@@ -46,6 +51,45 @@ test('a local PNG on its own line draws as an image in kitty', async ($, on) => 
   expect(image?.props.source).toEqual({ png: PNG_160x80 })
   expect(Number(image?.props.columns) / Number(image?.props.rows)).toBe(4)
   expect(reads).toEqual(['/home/me/shot.png'])
+  await ui.unmount()
+})
+
+test('iTerm2 outside fullscreen, where Claude Code draws no picture, keeps the link', async ($, on) => {
+  mock.env(on, { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.5.0', HOME: '/home/me' })
+  files(on, { '/home/me/shot.png': PNG_160x80 })
+  const mounted = (isFullscreen: boolean) => ({ ...reply('![the screenshot](~/shot.png)'), viewport: { columns: 120, rows: 40, isFullscreen } })
+
+  const classic = await $.ui.mount(mounted(false))
+  expect(await classic.find({ type: 'Image' })).toBeUndefined()
+  expect((await classic.findAll({ type: 'Text', text: /^the screenshot$/ })).map(n => n.props.color)).toContain(PRESETS['catppuccin-mocha'].link)
+  await classic.unmount()
+  const fullscreen = await $.ui.mount(mounted(true))
+  expect(await fullscreen.find({ type: 'Image' })).toBeDefined()
+  await fullscreen.unmount()
+})
+
+for (const value of ['0', 'false']) test(`Orca with its inline images off, CLAUDE_CODE_FORCE_TERMINAL_IMAGES=${value}, keeps the link and the text pie`, async ($, on) => {
+  mock.env(on, { TERM_PROGRAM: 'Orca', TERM: 'xterm-256color', KITTY_WINDOW_ID: '1', CLAUDE_CODE_FORCE_TERMINAL_IMAGES: value })
+  files(on, { '/home/me/shot.png': PNG_160x80 })
+  const ui = await $.ui.mount(reply('![the screenshot](/home/me/shot.png)\n\n```mermaid\npie\n  "a" : 60\n  "b" : 40\n```'))
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Text', text: /^the screenshot$/ })).map(n => n.props.color)).toContain(PRESETS['catppuccin-mocha'].link)
+  await ui.unmount()
+})
+
+test('CLAUDE_CODE_FORCE_TERMINAL_IMAGES=0 leaves kitty drawing pictures, as Claude Code does', async ($, on) => {
+  mock.env(on, { ...KITTY, CLAUDE_CODE_FORCE_TERMINAL_IMAGES: '0' })
+  files(on, { '/home/me/shot.png': PNG_160x80 })
+  const ui = await $.ui.mount(reply('![the screenshot](/home/me/shot.png)'))
+  expect(await ui.find({ type: 'Image' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Orca with its inline images on draws a local PNG', async ($, on) => {
+  mock.env(on, { TERM_PROGRAM: 'Orca', TERM: 'xterm-256color', CLAUDE_CODE_FORCE_TERMINAL_IMAGES: '1' })
+  files(on, { '/home/me/shot.png': PNG_160x80 })
+  const ui = await $.ui.mount(reply('![the screenshot](/home/me/shot.png)'))
+  expect((await ui.find({ type: 'Image' }))?.props.alt).toBe('the screenshot')
   await ui.unmount()
 })
 
@@ -73,8 +117,12 @@ test('a web image is never fetched and stays a link with its alt text', async ($
   await ui.unmount()
 })
 
-test('other terminals show the alt text instead of the markdown', async ($, on) => {
-  mock.env(on, { TERM: 'xterm-256color', HOME: '/home/me' })
+for (const [name, env] of [
+  ['other terminals show', { TERM: 'xterm-256color', HOME: '/home/me' }],
+  ['iTerm2 before 3.5 shows', { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.4.23', HOME: '/home/me' }],
+  ['iTerm2 of unknown version shows', { TERM_PROGRAM: 'iTerm.app', HOME: '/home/me' }],
+] as const) test(`${name} the alt text instead of the markdown`, async ($, on) => {
+  mock.env(on, env)
   const reads = files(on, { '/home/me/shot.png': PNG_160x80 })
 
   const ui = await $.ui.mount(reply('![the screenshot](~/shot.png)'))
@@ -235,6 +283,93 @@ test('pie pixels take their slice color, fade at the rim and stay clear outside 
   expect(alphas.some(a => a > 0 && a < 255)).toBe(true)
 })
 
+test('an image whose file appears after a reply draws on the next render', async ($, on) => {
+  mock.env(on, KITTY)
+  const found: Record<string, string> = {}
+  const reads = files(on, found)
+
+  const before = await $.ui.mount(reply('![later](/home/me/later.png)'))
+  expect(await before.find({ type: 'Image' })).toBeUndefined()
+  await before.unmount()
+
+  found['/home/me/later.png'] = PNG_160x80
+  const after = await $.ui.mount(reply('![later](/home/me/later.png)'))
+  expect((await after.find({ type: 'Image' }))?.props.source).toEqual({ png: PNG_160x80 })
+  expect(reads).toEqual(['/home/me/later.png'])
+  await after.unmount()
+})
+
+test('an image file written again at the same path draws its new picture', async ($, on) => {
+  mock.env(on, KITTY)
+  const wide = 'iVBORw0KGgoAAAANSUhEUgAAAMgAAABQAQAAAAB0FgcdAAAAGElEQVR4nGNgGAWjYBSMglEwCkbBKEAFAAggAAGm0bC9AAAAAElFTkSuQmCC'
+  let file = { png: PNG_160x80, mtimeMs: 1 }
+  const reads: string[] = []
+  on('fs.stat', () => ({ value: { kind: 'file', size: (file.png.length * 3) / 4, mtimeMs: file.mtimeMs, isLink: false } }))
+  on('fs.read', (_, e) => {
+    reads.push(e.path)
+    return { value: { base64: file.png } }
+  })
+  const source = async () => {
+    const ui = await $.ui.mount(reply('![shot](/home/me/shot.png)'))
+    const png = (await ui.find({ type: 'Image' }))?.props.source
+    await ui.unmount()
+    return png
+  }
+
+  expect(await source()).toEqual({ png: PNG_160x80 })
+  expect(await source()).toEqual({ png: PNG_160x80 })
+  file = { png: wide, mtimeMs: 2 }
+  expect(await source()).toEqual({ png: wide })
+  expect(reads).toHaveLength(2)
+})
+
+test('a local image whose read failed is read again on the next render, but a file that is no PNG is not', async ($, on) => {
+  mock.env(on, KITTY)
+  const reads: string[] = []
+  let readable = false
+  on('fs.stat', () => ({ value: { kind: 'file', size: 100, mtimeMs: 1, isLink: false } }))
+  on('fs.read', (_, e) => {
+    reads.push(unix(e.path))
+    if (e.path.endsWith('broken.png')) return { value: { base64: 'bm90IGEgcG5n' } }
+    return readable ? { value: { base64: PNG_160x80 } } : { deny: 'busy' }
+  })
+  const drawn = async (path: string) => {
+    const ui = await $.ui.mount(reply(`![shot](${path})`))
+    const image = await ui.find({ type: 'Image' })
+    await ui.unmount()
+    return image !== undefined
+  }
+
+  expect(await drawn('/home/me/shot.png')).toBe(false)
+  readable = true
+  expect(await drawn('/home/me/shot.png')).toBe(true)
+  expect(await drawn('/home/me/broken.png')).toBe(false)
+  expect(await drawn('/home/me/broken.png')).toBe(false)
+  expect(reads).toEqual(['/home/me/shot.png', '/home/me/shot.png', '/home/me/broken.png'])
+})
+
+test('a local image that vanishes after its stat is read again once it is back', async ($, on) => {
+  mock.env(on, KITTY)
+  const stats: string[] = []
+  let there = false
+  on('fs.stat', (_, e) => {
+    stats.push(unix(e.path))
+    return { value: { kind: 'file', size: 100, mtimeMs: 1, isLink: false } }
+  })
+  on('fs.read', () => (there ? { value: { base64: PNG_160x80 } } : { deny: 'no such file' }))
+  const drawn = async () => {
+    const ui = await $.ui.mount(reply('![shot](/home/me/shot.png)'))
+    const image = await ui.find({ type: 'Image' })
+    await ui.unmount()
+    return image !== undefined
+  }
+
+  expect(await drawn()).toBe(false)
+  there = true
+  expect(await drawn()).toBe(true)
+  expect(stats).toEqual(['/home/me/shot.png', '/home/me/shot.png'])
+})
+
 test('the image cache keeps about 32 MB of pictures and reads an evicted one again', async ($, on) => {
   mock.env(on, KITTY)
   const head = PNG_160x80.replace(/=+$/, '')
@@ -287,4 +422,112 @@ test('a quoted pie title draws without its quotes, on the pie line or its own li
   for (const source of ['pie title "Punchy\'s kills"\n  "shells" : 3\n  "crabs" : 1', 'pie showData\n  title "Punchy\'s kills"\n  "shells" : 3\n  "crabs" : 1']) {
     expect(pieText(source, false, 80)!.text.split('\n')[0]).toBe("Punchy's kills")
   }
+})
+
+const PICTURE_TERMINAL = { ...KITTY, FORCE_HYPERLINK: '0' }
+const IMAGE_BLOCK = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: PNG_160x80 } }
+const groupCall = (tool: string, input: unknown, output: unknown, isErrored = false) => ({ tool_use_id: `p-${tool}`, tool, input, isRunning: false, isErrored, isInterrupted: false, output })
+const PICTURE_CALLS = {
+  'a Read': groupCall('Read', { file_path: '/work/blue.png' }, { type: 'image', file: { base64: PNG_160x80, type: 'image/png' } }),
+  'an MCP screenshot': groupCall('mcp__browser__screenshot', { tab: 1 }, [{ type: 'text', text: 'Took it' }, IMAGE_BLOCK]),
+  'an MCP result object': groupCall('mcp__browser__screenshot', { tab: 1 }, { content: [IMAGE_BLOCK] }),
+  'a shell command': groupCall('Bash', { command: 'python3 plot.py' }, { stdout: `data:image/png;base64,${PNG_160x80}`, stderr: '', interrupted: false, isImage: true }),
+}
+const TEXT_CALL = groupCall('Read', { file_path: '/work/a.txt' }, { type: 'text', file: { content: 'type: image' } })
+const pictureGroup = (calls: ReturnType<typeof groupCall>[], more: { isFullscreen?: boolean; isActive?: boolean; surface?: 'terminal' | 'desktop'; columns?: number } = {}) => ({
+  plugin: 'prismantis',
+  component: 'ToolGroup' as const,
+  props: { calls, isActive: more.isActive ?? false, isExpanded: false },
+  viewport: { columns: more.columns ?? 100, rows: 40, isFullscreen: more.isFullscreen ?? true },
+  surface: more.surface ?? 'terminal' as const,
+})
+const hostDraws = (on: On, base = '2.1.354') => {
+  claudeAt(on, base)
+  on('ui.render', { component: 'ToolGroup' }, () => ({ type: 'engine' as const, ref: 0 }))
+}
+const drawnGroup = async (ui: { drawn: () => Promise<unknown> }) => JSON.stringify(await ui.drawn())
+
+for (const [name, call] of Object.entries(PICTURE_CALLS)) test(`${name} that holds a picture keeps Claude Code's thumbnails under its finished row`, async ($, on) => {
+  mock.env(on, PICTURE_TERMINAL)
+  hostDraws(on)
+  const ui = await $.ui.mount(pictureGroup([TEXT_CALL, call]))
+  const drawn = await drawnGroup(ui)
+  expect(drawn).toContain('"type":"engine"')
+  expect(drawn).toMatch(/Read \d files?/)
+  expect(drawn).not.toContain('"position":"absolute"')
+  await ui.unmount()
+})
+
+type DrawnNode = { type?: string; props?: Record<string, unknown>; children?: unknown }
+const childrenOf = (node: DrawnNode): unknown[] => [node.children ?? node.props?.children ?? []].flat()
+const nodesUnder = (node: unknown, above: DrawnNode[] = []): { node: DrawnNode; above: DrawnNode[] }[] => {
+  if (Array.isArray(node)) return node.flatMap(child => nodesUnder(child, above))
+  if (node === null || typeof node !== 'object') return []
+  const box = node as DrawnNode
+  return [{ node: box, above }, ...childrenOf(box).flatMap(child => nodesUnder(child, [...above, box]))]
+}
+const marginOf = (nodes: DrawnNode[], side: string) => nodes.reduce((sum, { props }) => sum + Number(props?.[side] ?? 0), 0)
+
+for (const columns of [24, 40, 80, 100, 140, 200]) test(`a count line that wraps at ${columns} columns is covered to its last row, whatever its length`, async ($, on) => {
+  mock.env(on, PICTURE_TERMINAL)
+  hostDraws(on)
+  const ui = await $.ui.mount(pictureGroup([TEXT_CALL, PICTURE_CALLS['an MCP screenshot']], { columns }))
+  const nodes = nodesUnder(await ui.drawn())
+  const [shown, wrapped, oneLine, ...rest] = nodes.filter(({ node }) => node.type === 'engine')
+  expect(rest).toEqual([])
+  expect([marginOf(shown!.above, 'marginLeft'), marginOf(shown!.above, 'marginRight')]).toEqual([0, 0])
+  expect([marginOf(wrapped!.above, 'marginLeft'), marginOf(wrapped!.above, 'marginRight')]).toEqual([-3 * columns, 3 * columns])
+  expect(marginOf(oneLine!.above, 'marginLeft')).toBeLessThanOrEqual(-1000 - columns)
+  expect(marginOf(oneLine!.above, 'marginRight')).toBe(columns)
+  const cover = nodes.find(({ node }) => node.props?.overflow === 'hidden')!.node
+  expect(cover.props).toMatchObject({ flexGrow: 1, height: 1, width: columns })
+  const blank = nodesUnder(childrenOf(cover)).flatMap(({ node }) => childrenOf(node)).join('').split('\n')
+  expect(blank.length * columns).toBeGreaterThanOrEqual(2000)
+  expect(blank.every(line => line === ' '.repeat(columns))).toBe(true)
+  await ui.unmount()
+})
+
+for (const [name, env, base, more] of [
+  ['Claude Code 2.1.352', PICTURE_TERMINAL, '2.1.352', {}],
+  ['the main screen', PICTURE_TERMINAL, '2.1.354', { isFullscreen: false }],
+  ['tmux', { ...PICTURE_TERMINAL, TMUX: '/tmp/tmux-1' }, '2.1.354', {}],
+  ['a terminal with no pictures', { TERM: 'xterm-256color', HOME: '/home/me' }, '2.1.354', {}],
+  ['the desktop app', PICTURE_TERMINAL, '2.1.354', { surface: 'desktop' as const }],
+  ['a group that is still running, whose hint line can wrap', PICTURE_TERMINAL, '2.1.354', { isActive: true }],
+] as const) test(`a group with a picture draws only its row in ${name}`, async ($, on) => {
+  mock.env(on, env)
+  hostDraws(on, base)
+  const ui = await $.ui.mount(pictureGroup([PICTURE_CALLS['a Read']], more))
+  const drawn = await drawnGroup(ui)
+  expect(drawn).not.toContain('"type":"engine"')
+  expect(drawn).toContain('blue.png')
+  await ui.unmount()
+})
+
+test('a group with no picture, or one another mod draws, keeps only its row', async ($, on) => {
+  mock.env(on, PICTURE_TERMINAL)
+  claudeAt(on, '2.1.354')
+  on('ui.render', { component: 'ToolGroup' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>another mod</Text>
+  })
+  for (const call of [TEXT_CALL, PICTURE_CALLS['a Read']]) {
+    const ui = await $.ui.mount(pictureGroup([call]))
+    const drawn = await drawnGroup(ui)
+    expect(drawn).not.toContain('another mod')
+    expect(drawn).not.toContain('"overflow":"hidden"')
+    await ui.unmount()
+  }
+})
+
+for (const toolOutput of ['quiet', 'rows'] as const) test(`toolOutput ${toolOutput} keeps the thumbnails between the row and a failure, and never prints a picture's bytes`, { options: { toolOutput } }, async ($, on) => {
+  mock.env(on, PICTURE_TERMINAL)
+  hostDraws(on)
+  const failed = groupCall('Read', { file_path: '/work/gone.png' }, 'Error: File does not exist.', true)
+  const ui = await $.ui.mount(pictureGroup([failed, PICTURE_CALLS['a shell command']]))
+  const drawn = await drawnGroup(ui)
+  expect(drawn.indexOf('"type":"engine"')).toBeGreaterThan(-1)
+  expect(drawn.indexOf('File does not exist.')).toBeGreaterThan(drawn.indexOf('"type":"engine"'))
+  expect(drawn).not.toContain('data:image')
+  await ui.unmount()
 })

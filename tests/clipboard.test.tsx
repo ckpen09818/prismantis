@@ -125,6 +125,8 @@ const hidden = {
   'over SSH_TTY': { platform: 'macos', env: { SSH_TTY: '/dev/ttys001' }, surface: 'terminal' },
   'over SSH with a forwarded display': { platform: 'other', env: { SSH_CONNECTION: 'remote connection', DISPLAY: 'localhost:10.0' }, surface: 'terminal' },
   'over SSH on Windows': { platform: 'other', env: { OS: 'Windows_NT', SSH_CONNECTION: 'remote connection' }, surface: 'terminal' },
+  'in a WezTerm multiplexer pane': { platform: 'macos', env: { TERM_PROGRAM: 'WezTerm', WEZTERM_EXECUTABLE: '/usr/local/bin/wezterm-mux-server' }, surface: 'terminal' },
+  'in a WezTerm multiplexer pane on Windows': { platform: 'other', env: { OS: 'Windows_NT', WEZTERM_EXECUTABLE: 'C:\\Program Files\\WezTerm\\wezterm-mux-server.exe' }, surface: 'terminal' },
   'without a graphical session': { platform: 'other', env: {}, surface: 'terminal' },
   'on desktop': { platform: 'macos', env: {}, surface: 'desktop' },
   'on desktop in Linux': { platform: 'other', env: { WAYLAND_DISPLAY: 'wayland-0' }, surface: 'desktop' },
@@ -144,6 +146,77 @@ for (const [where, setup] of Object.entries(hidden)) test(`the HTML action is hi
   await ui.press({ key: 'copy0' })
   expect(copies).toEqual([source])
   expect(processes).toBe(0)
+  await ui.unmount()
+})
+
+const inApp = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', __CFBundleIdentifier: 'com.anthropic.claudefordesktop' }
+const labelsOf = async (ui: { findAll: (query: { type: 'Button' }) => Promise<{ props: { label?: unknown } }[]> }) =>
+  (await ui.findAll({ type: 'Button' })).map(button => button.props.label).filter(label => label !== '⧉ copy reply')
+
+for (const [key, toast] of [['html0', 'Copied formatted table'], ['png0', 'Copied as image']] as const) for (const viewer of ['on this Mac', 'on another computer'] as const) test(`a desktop app session draws ⧉ html and ▣ png, and a ${key} press ${viewer} reaches the clipboard of the window that was pressed`, async ($, on) => {
+  clipboardEnv(on, 'macos', inApp)
+  let count = 7
+  const copies: string[] = []
+  on('ui.copy', (_, e) => {
+    copies.push(e.text)
+    if (viewer === 'on this Mac') count++
+    return { value: { isCopied: true as const } }
+  })
+  const written: string[] = []
+  on('process.run', (_, e) => {
+    const input = e.init?.stdin ?? ''
+    if (!input.includes('changeCount')) written.push(input)
+    return { value: { ...runResult(0).value, stdout: `${count}\n` } }
+  })
+  const toasts = recordToasts(on)
+  await startSession($, on)
+  const ui = await $.ui.mount({ ...mount, surface: 'desktop' })
+  expect(await labelsOf(ui)).toEqual(['⧉ md', '⧉ art', '⧉ html', '▣ png'])
+  await ui.press({ key })
+  expect(written).toHaveLength(viewer === 'on this Mac' ? 1 : 0)
+  expect(copies.length).toBeGreaterThan(0)
+  expect(toasts).toEqual([viewer === 'on this Mac' ? toast : 'Copied as plain text (this window uses another clipboard)'])
+  await ui.unmount()
+})
+
+test('a desktop app press whose clipboard check fails keeps the plain text and names the helper', async ($, on) => {
+  clipboardEnv(on, 'macos', inApp)
+  on('process.run', () => runResult(1))
+  const copies = recordCopies(on)
+  const toasts = recordToasts(on)
+  await startSession($, on)
+  const ui = await $.ui.mount({ ...mount, surface: 'desktop' })
+  await ui.press({ key: 'html0' })
+  expect(copies).toEqual([plain])
+  expect(toasts).toEqual(['Copied as plain text (macOS clipboard helper failed)'])
+  await ui.unmount()
+})
+
+const elsewhere = {
+  'a desktop app session over SSH': { platform: 'macos', env: { ...inApp, SSH_CONNECTION: 'remote connection' }, surface: 'desktop' },
+  'a remote Mac the desktop app reaches without SSH variables': { platform: 'macos', env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }, surface: 'desktop' },
+  'a terminal session shown in the desktop app': { platform: 'macos', env: { CLAUDE_CODE_ENTRYPOINT: 'cli', __CFBundleIdentifier: 'com.apple.Terminal' }, surface: 'desktop' },
+  'a desktop app session on Linux': { platform: 'other', env: { ...inApp, DISPLAY: ':0' }, surface: 'desktop' },
+  'a desktop app session on Windows': { platform: 'other', env: { ...inApp, OS: 'Windows_NT' }, surface: 'desktop' },
+  'a desktop app session seen on a phone': { platform: 'macos', env: inApp, surface: 'mobile' },
+  'VS Code': { platform: 'macos', env: inApp, surface: 'vscode' },
+} as const
+
+for (const [where, setup] of Object.entries(elsewhere)) test(`⧉ html and ▣ png stay hidden in ${where}`, async ($, on) => {
+  clipboardEnv(on, setup.platform, setup.env)
+  await startSession($, on)
+  const ui = await $.ui.mount({ ...mount, surface: setup.surface })
+  expect(await labelsOf(ui)).toEqual(['⧉ md', '⧉ art'])
+  await ui.unmount()
+})
+
+test('⤢ open stays hidden in a desktop app session', { options: { diagramOpen: true } }, async ($, on) => {
+  clipboardEnv(on, 'macos', inApp)
+  await startSession($, on)
+  const ui = await $.ui.mount({ ...mount, surface: 'desktop', props: { text: '```mermaid\nflowchart LR\n  A --> B\n```', isFirstOfReply: true } })
+  const labels = await labelsOf(ui)
+  expect(labels).toContain('▣ png')
+  expect(labels).not.toContain('⤢ open')
   await ui.unmount()
 })
 

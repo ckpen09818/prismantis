@@ -184,6 +184,8 @@ var HTTP_LINKS_FROM = [2, 1, 289];
 var EDITOR_LINKS_FROM = [2, 1, 294];
 var CLICKABLE_MARKS_FROM = [2, 1, 295];
 var MONO_TEXT_FROM = [2, 1, 299];
+var TOOL_PICTURES_FROM = [2, 1, 353];
+var FRESH_FILES_FROM = [2, 1, 333];
 var releaseFrom = (from) => (base) => {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(base ?? "");
   if (!m) return false;
@@ -195,6 +197,8 @@ var takesHttpLinks = releaseFrom(HTTP_LINKS_FROM);
 var takesEditorLinks = releaseFrom(EDITOR_LINKS_FROM);
 var takesClickableMarks = releaseFrom(CLICKABLE_MARKS_FROM);
 var takesMonoText = releaseFrom(MONO_TEXT_FROM);
+var drawsToolPictures = releaseFrom(TOOL_PICTURES_FROM);
+var createsFreshFiles = releaseFrom(FRESH_FILES_FROM);
 var LOOSE_PATH = new RegExp(String.raw`(?<![\p{L}\p{N}_/\\.:~@+-])(?:${DRIVE_PATH.source}|${NAME}(?:\/${NAME})*\/(?:${NAME})?|${PART}(?:\.${PART})+)(?![\p{L}\p{N}_/\\@+-]|\.[\p{L}\p{N}])`, "gu");
 var KEPT_CHARS = 1e6;
 var keptTotals = /* @__PURE__ */ new WeakMap();
@@ -388,8 +392,8 @@ var quadrantCell = (sliceAt, cx, cy) => {
   }
   return [QUADRANTS[mask], mask ? [...votes].sort((a, b) => b[1] - a[1])[0][0] : -1];
 };
-var roundPie = (colors, title, slices, legend3, columns, aspect) => {
-  const radius = Math.min(6, Math.floor((columns - 10 - Math.max(...legend3.map(width))) / (2 * aspect)));
+var roundPie = (colors, title, slices, legend3, columns2, aspect) => {
+  const radius = Math.min(6, Math.floor((columns2 - 10 - Math.max(...legend3.map(width))) / (2 * aspect)));
   if (radius < 4 || slices.length > colors) return null;
   const total = slices.reduce((sum, s) => sum + s.value, 0);
   let seen = 0;
@@ -422,9 +426,9 @@ var shares = (slices, showData) => {
   const pctWidth = Math.max(...percents.map((p) => p.length));
   return slices.map((s, i) => ({ label: pad(s.label, labelWidth), tail: `${showData ? `${s.text.padStart(valueWidth)}  ` : ""}${percents[i].padStart(pctWidth)}` }));
 };
-var barPie = (slices, rows2, ascii, columns) => {
+var barPie = (slices, rows2, ascii, columns2) => {
   const max = slices[0].value;
-  const bar = clamp(columns - 6 - width(rows2[0].label) - width(rows2[0].tail), 8, 40);
+  const bar = clamp(columns2 - 6 - width(rows2[0].label) - width(rows2[0].tail), 8, 40);
   return slices.map((s, i) => {
     const cells2 = s.value > 0 ? Math.max(1, Math.round(s.value / max * bar)) : 0;
     return `${rows2[i].label}  ${(ascii ? "#" : "\u2588").repeat(cells2).padEnd(bar)} ${rows2[i].tail}`;
@@ -448,7 +452,7 @@ var pieLines = (lines, heading, data) => {
   }
   return slices.reduce((sum, s) => sum + s.value, 0) > 0 ? { title, showData, slices } : null;
 };
-var pieText = (source, ascii, columns, colors = 0, aspect = 2) => {
+var pieText = (source, ascii, columns2, colors = 0, aspect = 2) => {
   const [first = "", ...rest] = body(source);
   const head = /^pie\b(\s+showData)?(?:\s+title\s+(.*))?$/i.exec(first);
   if (!head) return null;
@@ -457,7 +461,7 @@ var pieText = (source, ascii, columns, colors = 0, aspect = 2) => {
   const { title, showData, slices } = parsed;
   slices.sort((a, b) => b.value - a.value);
   const rows2 = shares(slices, showData);
-  return roundPie(ascii ? 0 : colors, title, slices, rows2.map((r) => `${r.label} ${r.tail}`), columns, aspect) ?? { text: [...title ? [title.trim()] : [], ...barPie(slices, rows2, ascii, columns)].join("\n") };
+  return roundPie(ascii ? 0 : colors, title, slices, rows2.map((r) => `${r.label} ${r.tail}`), columns2, aspect) ?? { text: [...title ? [title.trim()] : [], ...barPie(slices, rows2, ascii, columns2)].join("\n") };
 };
 var dateParser = (format) => {
   const order = [];
@@ -490,7 +494,7 @@ var fineBar = (from, to, fallback) => {
   if (whole < 1) return " ".repeat(fallback) + "\u2588";
   return " ".repeat(start - (half ? 1 : 0)) + (half ? "\u2590" : "") + "\u2588".repeat(whole) + (eighths % 8 > 1 ? EIGHTHS[eighths % 8] : "");
 };
-var ganttText = (source, ascii, columns) => {
+var ganttText = (source, ascii, columns2) => {
   const [first = "", ...rest] = body(source);
   if (!/^gantt$/i.test(first)) return null;
   const format = /^dateFormat\s+(.+)$/im.exec(rest.join("\n"))?.[1]?.trim() ?? "YYYY-MM-DD";
@@ -532,7 +536,7 @@ var ganttText = (source, ascii, columns) => {
   const span = max - min || DAY;
   const sameYear = new Date(min).getUTCFullYear() === new Date(max).getUTCFullYear();
   const labelWidth = Math.max(...rows2.map((r) => "name" in r ? width(r.name) + 2 : width(r.section)));
-  const chart = clamp(columns - 6 - labelWidth, 10, 60);
+  const chart = clamp(columns2 - 6 - labelWidth, 10, 60);
   const col = (t) => Math.round((t - min) / span * chart);
   const tickText = stamp(min, span, sameYear).length;
   const room = Math.max(1, Math.floor(chart / (tickText + 3)));
@@ -705,11 +709,11 @@ var legend = (names, cols) => {
   });
   return out;
 };
-var gitGraphText = (source, ascii, columns) => {
+var gitGraphText = (source, ascii, columns2) => {
   const g = parse(source);
   if (!g) return null;
   const glyph = ascii ? PLAIN : BOX;
-  const cols = Math.max(24, columns - 4);
+  const cols = Math.max(24, columns2 - 4);
   const span = spans(g);
   const alive = (lane, at) => span[lane][0] <= at && at <= span[lane][1];
   const width2 = g.names.length * STEP - 2;
@@ -837,11 +841,11 @@ var down = (j, g, cols) => {
     ];
   });
 };
-var journeyText = (source, ascii, columns) => {
+var journeyText = (source, ascii, columns2) => {
   const j = parse2(source);
   if (!j) return null;
   const g = ascii ? PLAIN2 : ROUND;
-  const cols = Math.max(24, columns - 4);
+  const cols = Math.max(24, columns2 - 4);
   const title = j.title ? [line([fit3(j.title, cols), -1])] : [];
   return art([...title, ...across2(j, g, cols) ?? down(j, g, cols)]);
 };
@@ -870,19 +874,19 @@ var joined = (lines) => lines.reduce((out, l) => {
 var parse3 = (source) => {
   const [first = "", ...rest] = joined(source.split("\n").filter((l) => l.trim() && !l.trim().startsWith("%%")));
   if (!/^kanban$/i.test(first.trim())) return null;
-  const columns = [];
+  const columns2 = [];
   let indent = -1;
   for (const raw of rest) {
     const node = nodeOf(raw.trim());
     const at = raw.replace(/\t/g, "    ").search(/\S/);
     if (!node) return null;
-    if (columns.length && at > indent) columns.at(-1).cards.push(node);
+    if (columns2.length && at > indent) columns2.at(-1).cards.push(node);
     else {
-      columns.push({ name: node.text, cards: [] });
+      columns2.push({ name: node.text, cards: [] });
       indent = at;
     }
   }
-  return columns.length ? columns : null;
+  return columns2.length ? columns2 : null;
 };
 var metaRows = (card, room, dot) => {
   const { assigned, ticket, priority } = card.meta;
@@ -916,19 +920,19 @@ var pad2 = (l, size) => {
   const text = l?.text ?? "";
   return join(l ?? line(["", -1]), line([" ".repeat(Math.max(0, size - width(text))), -1]));
 };
-var side = (columns, g, cols) => {
-  const size = Math.min(MAX_WIDTH, Math.floor((cols + GAP) / columns.length) - GAP);
+var side = (columns2, g, cols) => {
+  const size = Math.min(MAX_WIDTH, Math.floor((cols + GAP) / columns2.length) - GAP);
   if (size < MIN_WIDTH) return null;
-  const drawn = columns.map((c, i) => columnLines(c, i, size, g));
+  const drawn = columns2.map((c, i) => columnLines(c, i, size, g));
   const gap = line([" ".repeat(GAP), -1]);
   return Array.from({ length: Math.max(...drawn.map((d) => d.length)) }, (_, r) => drawn.map((d) => pad2(d[r], size)).reduce((row, cell) => join(join(row, gap), cell)));
 };
-var stacked = (columns, g, cols) => columns.flatMap((c, i) => [...i ? [line(["", -1])] : [], ...columnLines(c, i, Math.min(cols, MAX_WIDTH * 2), g)]);
-var kanbanText = (source, ascii, columns) => {
+var stacked = (columns2, g, cols) => columns2.flatMap((c, i) => [...i ? [line(["", -1])] : [], ...columnLines(c, i, Math.min(cols, MAX_WIDTH * 2), g)]);
+var kanbanText = (source, ascii, columns2) => {
   const board = parse3(source);
   if (!board) return null;
   const g = ascii ? PLAIN3 : ROUND2;
-  const cols = Math.max(MIN_WIDTH, columns - 4);
+  const cols = Math.max(MIN_WIDTH, columns2 - 4);
   return art(side(board, g, cols) ?? stacked(board, g, cols));
 };
 
@@ -1037,11 +1041,11 @@ var outline = (root, g, cols) => {
   walk(root.kids, [], 1);
   return out;
 };
-var mindmapText = (source, ascii, columns) => {
+var mindmapText = (source, ascii, columns2) => {
   const root = parse4(source);
   if (!root) return null;
   const g = ascii ? PLAIN4 : BOX2;
-  const cols = Math.max(20, columns - 4);
+  const cols = Math.max(20, columns2 - 4);
   return art(across3(root, g, cols) ?? outline(root, g, cols));
 };
 
@@ -1159,9 +1163,9 @@ var legend2 = (points, cols) => {
   });
   return row.text ? [...lines, row] : lines;
 };
-var quadrantText = (source, ascii, columns) => {
+var quadrantText = (source, ascii, columns2) => {
   const q = parse5(source);
-  const cols = Math.max(24, Math.min(64, columns - 4));
+  const cols = Math.max(24, Math.min(64, columns2 - 4));
   if (!q) return null;
   const rows2 = Math.max(9, Math.min(15, Math.round(cols * 0.35) | 1));
   const [mid, middle] = [Math.floor(cols / 2), Math.floor(rows2 / 2)];
@@ -1204,20 +1208,20 @@ function parseFlowchart(lines) {
     linkStyles: /* @__PURE__ */ new Map()
   }, subgraphStack = [];
   for (let i = 1; i < lines.length; i++) {
-    let line2 = lines[i], classDefMatch = line2.match(/^classDef\s+(\w+)\s+(.+)$/);
+    let line2 = lines[i], classDefMatch = line2.match(/^classDef\s+((?:\w|[^\x00-\x7F\s])+)\s+(.+)$/);
     if (classDefMatch) {
       let name = classDefMatch[1], propsStr = classDefMatch[2], props = parseStyleProps(propsStr);
       graph.classDefs.set(name, props);
       continue;
     }
-    let classAssignMatch = line2.match(/^class\s+([\w,-]+)\s+(\w+)$/);
+    let classAssignMatch = line2.match(/^class\s+((?:[\w,-]|[^\x00-\x7F\s])+)\s+((?:\w|[^\x00-\x7F\s])+)$/);
     if (classAssignMatch) {
       let nodeIds = classAssignMatch[1].split(",").map((s) => s.trim()), className = classAssignMatch[2];
       for (let id of nodeIds)
         graph.classAssignments.set(id, className);
       continue;
     }
-    let styleMatch = line2.match(/^style\s+([\w,-]+)\s+(.+)$/);
+    let styleMatch = line2.match(/^style\s+((?:[\w,-]|[^\x00-\x7F\s])+)\s+(.+)$/);
     if (styleMatch) {
       let nodeIds = styleMatch[1].split(",").map((s) => s.trim()), props = parseStyleProps(styleMatch[2]);
       for (let id of nodeIds)
@@ -1243,7 +1247,7 @@ function parseFlowchart(lines) {
     }
     let subgraphMatch = line2.match(/^subgraph\s+(.+)$/);
     if (subgraphMatch) {
-      let rest = subgraphMatch[1].trim(), bracketMatch = rest.match(/^([\w-]+)\s*\[(.+)\]$/), id, label;
+      let rest = subgraphMatch[1].trim(), bracketMatch = rest.match(/^((?:[\w-]|[^\x00-\x7F\s])+)\s*\[(.+)\]$/), id, label;
       bracketMatch ? (id = bracketMatch[1], label = normalizeBrTags(bracketMatch[2])) : (label = normalizeBrTags(rest), id = rest.replace(/\s+/g, "_").replace(/[^\w]/g, ""));
       let sg = { id, label, nodeIds: [], children: [] };
       subgraphStack.push(sg);
@@ -1355,38 +1359,38 @@ var ARROW_REGEX = /^(<)?(-->|-.->|==>|---|-\.-|===)(?:\|([^|]*)\|)?/;
 var TEXT_ARROW_REGEX = /^(<)?(--|-\.|==)\s*(.+?)\s*(-->|---|\.\->|-\.\-|==>|===)/;
 var NODE_PATTERNS = [
   // Triple delimiters (must be first)
-  { regex: /^((?:\w|-(?![-.>]))+)\(\(\((.+?)\)\)\)/, shape: "doublecircle" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\(\(\((.+?)\)\)\)/, shape: "doublecircle" },
   // A(((text)))
   // Double delimiters with mixed brackets
-  { regex: /^((?:\w|-(?![-.>]))+)\(\[(.+?)\]\)/, shape: "stadium" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\(\[(.+?)\]\)/, shape: "stadium" },
   // A([text])
-  { regex: /^((?:\w|-(?![-.>]))+)\(\((.+?)\)\)/, shape: "circle" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\(\((.+?)\)\)/, shape: "circle" },
   // A((text))
-  { regex: /^((?:\w|-(?![-.>]))+)\[\[(.+?)\]\]/, shape: "subroutine" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\[\[(.+?)\]\]/, shape: "subroutine" },
   // A[[text]]
-  { regex: /^((?:\w|-(?![-.>]))+)\[\((.+?)\)\]/, shape: "cylinder" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\[\((.+?)\)\]/, shape: "cylinder" },
   // A[(text)]
   // Trapezoid variants — must come before plain [text]
-  { regex: /^((?:\w|-(?![-.>]))+)\[\/(.+?)\\\]/, shape: "trapezoid" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\[\/(.+?)\\\]/, shape: "trapezoid" },
   // A[/text\]
-  { regex: /^((?:\w|-(?![-.>]))+)\[\\(.+?)\/\]/, shape: "trapezoid-alt" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\[\\(.+?)\/\]/, shape: "trapezoid-alt" },
   // A[\text/]
   // Asymmetric flag shape
-  { regex: /^((?:\w|-(?![-.>]))+)>(.+?)\]/, shape: "asymmetric" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)>(.+?)\]/, shape: "asymmetric" },
   // A>text]
   // Double curly braces (hexagon) — must come before single {text}
-  { regex: /^((?:\w|-(?![-.>]))+)\{\{(.+?)\}\}/, shape: "hexagon" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\{\{(.+?)\}\}/, shape: "hexagon" },
   // A{{text}}
   // Single-char delimiters (last — most common, least specific)
-  { regex: /^((?:\w|-(?![-.>]))+)\[(.+?)\]/, shape: "rectangle" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\[(.+?)\]/, shape: "rectangle" },
   // A[text]
-  { regex: /^((?:\w|-(?![-.>]))+)\((.+?)\)/, shape: "rounded" },
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\((.+?)\)/, shape: "rounded" },
   // A(text)
-  { regex: /^((?:\w|-(?![-.>]))+)\{(.+?)\}/, shape: "diamond" }
+  { regex: /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)\{(.+?)\}/, shape: "diamond" }
   // A{text}
 ];
-var BARE_NODE_REGEX = /^((?:\w|-(?![-.>]))+)/;
-var CLASS_SHORTHAND_REGEX = /^:::([\w][\w-]*)/;
+var BARE_NODE_REGEX = /^((?:\w|[^\x00-\x7F\s]|-(?![-.>]))+)/;
+var CLASS_SHORTHAND_REGEX = /^:::((?:\w|[^\x00-\x7F\s])(?:[\w-]|[^\x00-\x7F\s])*)/;
 function parseEdgeLine(line2, graph, subgraphStack) {
   let remaining = line2.trim(), firstGroup = consumeNodeGroup(remaining, graph, subgraphStack);
   if (!firstGroup || firstGroup.ids.length === 0) return;
@@ -4352,13 +4356,13 @@ function renderVertical(chart, ch, colorMode, theme) {
     for (let bIdx = 0; bIdx < barEntries.length; bIdx++) {
       let entry = barEntries[bIdx], hexColor = seriesColors[entry.globalIdx];
       for (let i = 0; i < entry.data.length; i++) {
-        let bx = bandCenter(i) - Math.floor(groupW / 2) + bIdx * (singleBarW + 1), exact = level2(entry.data[i]), value = exact < base ? Math.ceil(exact * 2 - 1e-9) / 2 : Math.floor(exact * 2 + 1e-9) / 2, from = Math.max(0, Math.min(base, value)), to = Math.min(plotH, Math.max(base, value));
+        let bx = bandCenter(i) - Math.floor(groupW / 2) + bIdx * (singleBarW + 1), exact = level2(entry.data[i]), step2 = ch === ASC || exact < base ? 2 : 8, value = exact < base ? Math.ceil(exact * 2 - 1e-9) / 2 : Math.floor(exact * step2 + 1e-9) / step2, from = Math.max(0, Math.min(base, value)), to = Math.min(plotH, Math.max(base, value));
         for (let row = -1; row < plotH; row++) {
-          let low = from <= row + 0.5 + 1e-9 && to >= row + 1 - 1e-9, high = from <= row + 1 + 1e-9 && to >= row + 1.5 - 1e-9, glyph = ch === ASC ? (value < base ? high : low) && ch.bar : low && high ? ch.bar : low ? "\u2584" : high && "\u2580";
-          if (!glyph) continue;
+          let low = from <= row + 0.5 + 1e-9 && to >= row + 1 - 1e-9, high = from <= row + 1 + 1e-9 && to >= row + 1.5 - 1e-9, glyph = ch === ASC ? (value < base ? high : low) && ch.bar : low && high ? ch.bar : low ? "\u2584" : high && "\u2580", part = step2 === 8 && value > base ? Math.round((value - row - 0.5) * 8) : 8, drawn = part > 0 && part < 8 && row >= from - 0.5 - 1e-9 ? " \u2581\u2582\u2583\u2584\u2585\u2586\u2587"[part] : glyph;
+          if (!drawn) continue;
           let displayRow = plotTop + (plotH - 1 - row);
           for (let c = bx; c < bx + singleBarW; c++)
-            set(canvas2, roles, displayRow, c, glyph, "arrow", hexColors, hexColor);
+            set(canvas2, roles, displayRow, c, drawn, "arrow", hexColors, hexColor);
         }
       }
     }
@@ -4439,7 +4443,7 @@ function drawStaircaseLine(canvas2, roles, data, bandCenter, valueToRow, plotTop
     row: valueToRow(v)
   })), drawAt = (col, row, char) => {
     let displayRow = plotTop + (plotH - 1 - row);
-    displayRow >= 0 && col >= plotLeft && col < plotLeft + plotTotalW && ![ch.bar, "\u2580", "\u2584"].includes(get(canvas2, displayRow, col)) && set(canvas2, roles, displayRow, col, char, "arrow", hexCanvas, hexColor);
+    displayRow >= 0 && col >= plotLeft && col < plotLeft + plotTotalW && !(ch.bar + "\u2580\u2581\u2582\u2583\u2584\u2585\u2586\u2587").includes(get(canvas2, displayRow, col)) && set(canvas2, roles, displayRow, col, char, "arrow", hexCanvas, hexColor);
   };
   if (points.length === 1) {
     drawAt(points[0].col, points[0].row, ch.hLine);
@@ -4646,17 +4650,39 @@ var renderMermaidAscii = renderMermaidASCII;
 // ../plugin/hooks/mermaid.tsx
 var MAX_LINES = 80;
 var MAX_CHARS = 8e3;
-var PAD = "\uFDD0";
 var textCache = /* @__PURE__ */ new Map();
-var chartSize = (columns, source = "") => {
+var chartSize = (columns2, source = "") => {
   const labels2 = (/^\s*x-axis\b[^[\n]*\[([^\]\n]*)\]/m.exec(source)?.[1] ?? "").split(",").map((s) => s.trim().replace(/^"|"$/g, ""));
   const fit4 = labels2.length * (Math.max(...labels2.map((l) => l.length)) + 2);
-  const width2 = Math.max(24, Math.min(60, Math.max(Math.floor(columns / 6), fit4), columns - 12));
+  const width2 = Math.max(24, Math.min(60, Math.max(Math.floor(columns2 / 6), fit4), columns2 - 12));
   return { width: width2, height: Math.max(8, Math.min(20, Math.round(width2 * 0.3))) };
 };
-var padWide = (source) => /^[\x00-\x7F]*$/.test(source) ? source : graphemes(source).map((g) => g.length === 1 && width(g) === 2 ? g + PAD : g).join("");
+var FIRST_STAND_IN = 13312;
+var SYNTAX_START = /^[^\w\x80-\uffff]/;
+var ASCII_ONLY = /^[\x00-\x7F]*$/;
+var padWide = (source) => {
+  if (ASCII_ONLY.test(source)) return { text: source, restore: (art2) => art2 };
+  const taken = source + labelEntities(source, false);
+  const held = /* @__PURE__ */ new Map();
+  const kept = /* @__PURE__ */ new Map();
+  let next = FIRST_STAND_IN;
+  const standIn = (g) => {
+    while (taken.includes(String.fromCharCode(next))) next++;
+    const c = String.fromCharCode(next++);
+    held.set(g, c);
+    kept.set(c, g);
+    return c;
+  };
+  const pad3 = standIn("");
+  const cell = (g) => g.length === 1 || SYNTAX_START.test(g) ? g : held.get(g) ?? standIn(g);
+  const text = graphemes(source).map((g) => {
+    const unit = cell(g);
+    return width(g) === 2 && unit.length === 1 ? unit + pad3 : unit;
+  }).join("");
+  return { text, restore: (art2) => [...art2].map((c) => kept.get(c) ?? c).join("") };
+};
 var unquoteCategories = (source) => source.replace(/^(\s*x-axis\b[^[\n]*\[)([^\]\n]*)\]/m, (_, head, items) => `${head}${items.replace(/"([^"]*)"/g, (_q, s) => s.replaceAll(",", " "))}]`);
-var BLOCK = /[█▀▄]/;
+var BLOCK = /[▀▁-█]/;
 var labelBars = (art2, source) => {
   const series = source.match(/^\s*(bar|line)\b.*$/gm) ?? [];
   const values = /^\s*bar\b[^[\n]*\[([^\]\n]*)\]/m.exec(source)?.[1]?.split(",").map((v) => v.trim());
@@ -4688,12 +4714,13 @@ var labelBars = (art2, source) => {
 };
 var SIDEWAYS = /^(\s*(?:flowchart|graph)[ \t]+)(LR|RL)\b/;
 var LABELED_EDGE = /\|[^|\n]+\||(?<![-.=])(?:--|==|-\.)[ \t]*[^-.=>\s]/;
-var rowsBetween = (source) => /^\s*(?:flowchart|graph)\b/.test(source) && !SIDEWAYS.test(source) && LABELED_EDGE.test(source) ? 3 : 1;
+var LABELED_STATE = /^\s*stateDiagram[^]*-->[^\n:]*:[ \t]*\S/;
+var rowsBetween = (source) => LABELED_STATE.test(source) && !/^[^{]*\n\s*direction[ \t]+(LR|RL)\b/.test(source) || /^\s*(?:flowchart|graph)\b/.test(source) && !SIDEWAYS.test(source) && LABELED_EDGE.test(source) ? 3 : 1;
 var kindOf = (source) => source.replace(/^(\s*%%[^\n]*\n)+/, "").trim().split(/[\s:]/)[0] ?? "";
 var OWN = {
   pie: pieText,
-  gantt: (source, ascii, columns) => {
-    const text = ganttText(source, ascii, columns);
+  gantt: (source, ascii, columns2) => {
+    const text = ganttText(source, ascii, columns2);
     return text === null ? null : { text };
   },
   quadrantchart: quadrantText,
@@ -4706,16 +4733,17 @@ var INLINE_TAG = /<\/?(?:b|i|u|s|em|strong|del|code|small|sub|sup|span|mark)\b[^
 var fitted = /* @__PURE__ */ new Map();
 var artWidths = /* @__PURE__ */ new Map();
 var artWidth = (art2) => remember(artWidths, art2, () => Math.max(...art2.split("\n").map(width)));
-var mermaidArt = (source, ascii, columns, pieColors, aspect = 2) => remember(fitted, `${ascii}:${columns}:${pieColors}:${aspect}:${source}`, () => {
+var tooLong = (source) => source.length > MAX_CHARS || source.split("\n").length > MAX_LINES;
+var mermaidArt = (source, ascii, columns2, pieColors, aspect = 2) => remember(fitted, `${ascii}:${columns2}:${pieColors}:${aspect}:${source}`, () => {
   source = source.replace(INLINE_TAG, "");
-  if (source.length > MAX_CHARS || source.split("\n").length > MAX_LINES) return null;
+  if (tooLong(source)) return null;
   const own = OWN[kindOf(source).toLowerCase()];
-  if (own) return own(labelEntities(source, false), ascii, columns, pieColors, aspect);
-  const fits = (art3) => art3 === null || artWidth(art3) <= columns - 2;
-  const wide = draw(source, ascii, columns);
-  const art2 = fits(wide) ? wide : draw(source, ascii, columns, 1) ?? wide;
-  const text = fits(art2) || !SIDEWAYS.test(source) ? art2 : draw(source.replace(SIDEWAYS, "$1TD"), ascii, columns) ?? art2;
-  return text === null ? null : { text, series: chartSeries(source, ascii, columns) };
+  if (own) return own(labelEntities(source, false), ascii, columns2, pieColors, aspect);
+  const fits = (art3) => art3 === null || artWidth(art3) <= columns2 - 2;
+  const wide = draw(source, ascii, columns2);
+  const art2 = fits(wide) ? wide : draw(source, ascii, columns2, 1) ?? wide;
+  const text = fits(art2) || !SIDEWAYS.test(source) ? art2 : draw(source.replace(SIDEWAYS, "$1TD"), ascii, columns2) ?? art2;
+  return text === null ? null : { text, series: chartSeries(source, ascii, columns2) };
 });
 var MERMAID_ENTITY = /#(\d{1,7}|[A-Za-z][A-Za-z\d]{1,31});/g;
 var SHIELD = '[]{}()|<>"';
@@ -4752,10 +4780,10 @@ var seriesOf = (colored) => {
   return hues.map((row) => row.map((code) => code === void 0 ? -1 : order.indexOf(code)));
 };
 var seriesCache = /* @__PURE__ */ new Map();
-var chartSeries = (source, ascii, columns) => {
+var chartSeries = (source, ascii, columns2) => {
   if (!/^\s*xychart/.test(source) || (source.match(/^\s*(bar|line)\b/gm) ?? []).length < 2) return void 0;
-  const padded = padWide(source);
-  const size = chartSize(columns, padded);
+  const padded = padWide(source).text;
+  const size = chartSize(columns2, padded);
   return remember(seriesCache, `${ascii}:${size.width}:${source}`, () => {
     try {
       setChartSize(size.width, size.height);
@@ -4765,16 +4793,17 @@ var chartSeries = (source, ascii, columns) => {
     }
   }) ?? void 0;
 };
-var draw = (source, ascii, columns, gap = 3) => {
+var draw = (source, ascii, columns2, gap = 3) => {
   const isChart = /^\s*xychart/.test(source);
-  const padded = padWide(source);
-  const size = chartSize(columns, isChart ? padded : "");
+  const { text: padded, restore } = padWide(source);
+  const size = chartSize(columns2, isChart ? padded : "");
   const key = `${ascii}:${isChart ? size.width : 0}:${gap}:${source}`;
   return remember(textCache, key, () => {
     try {
       if (isChart) setChartSize(size.width, size.height);
-      const art2 = renderMermaidAscii(prepared(padded), { useAscii: ascii, colorMode: "none", paddingX: gap, paddingY: rowsBetween(padded) }).replace(/[ \t]+$/gm, "").trimEnd().replace(/▶/g, "\u25BA").replace(/◀/g, "\u25C4");
-      return unshield((isChart ? labelBars(art2, padded) : art2.split("\n").filter((l) => !/^[\s│|]*$/.test(l)).join("\n")).replaceAll(PAD, ""));
+      const source2 = prepared(padded);
+      const art2 = renderMermaidAscii(source2, { useAscii: ascii, colorMode: "none", paddingX: gap, paddingY: rowsBetween(source2) }).replace(/[ \t]+$/gm, "").trimEnd().replace(/▶/g, "\u25BA").replace(/◀/g, "\u25C4");
+      return restore(unshield(isChart ? labelBars(art2, padded) : art2.split("\n").filter((l) => !/^[\s│|]*$/.test(l)).join("\n"))) || null;
     } catch {
       return null;
     }
@@ -4852,7 +4881,7 @@ var paint2 = (art2, t, series) => {
   });
   const tops = bars.map((x) => {
     const r = grid.findIndex((row) => BLOCK.test(row[x] ?? ""));
-    return r * 2 + (grid[r][x] === "\u2584" ? 1 : 0);
+    return r * 8 + Math.max(0, 8 - " \u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588".indexOf(grid[r][x])) % 8;
   });
   const single = bars.length > 1 && bars.every((x, i) => i === 0 || x - ends[i - 1] > 2);
   const barColor = (i) => single ? tops[i] === Math.min(...tops) ? t.emphasis ?? t.accent : t.quote : next(i);
@@ -4892,9 +4921,9 @@ var painting = (theme, art2, slices, series) => {
   cache.set(slices, done);
   return done;
 };
-var chartCells = (source, columns, theme) => {
-  const art2 = mermaidArt(source, false, columns, diagramPalette(theme).length);
-  return art2 && artWidth(art2.text) <= columns ? painting(theme, art2.text, art2.slices, art2.series) : null;
+var chartCells = (source, columns2, theme) => {
+  const art2 = mermaidArt(source, false, columns2, diagramPalette(theme).length);
+  return art2 && artWidth(art2.text) <= columns2 ? painting(theme, art2.text, art2.slices, art2.series) : null;
 };
 
 // opencode/tui.ts
@@ -4938,6 +4967,31 @@ var chartTheme = (theme) => {
   };
 };
 var chartChunks = (theme, grid, colors) => grid.flatMap((row, r) => [...r ? [fg(theme.text.base)("\n")] : [], ...row.map((cell, c) => fg(colors[r][c] ?? theme.text.base)(cell))]);
+var gapAbove = (token) => "kind" in token ? 0 : 1;
+var columns = (process.stdout.columns || 80) - 4;
+var ChartRenderable = class extends TextRenderable {
+  constructor(context, source, marginTop) {
+    super(context.renderer, { width: "100%", marginTop });
+    this.context = context;
+    this.source = source;
+    this.draw(columns);
+  }
+  context;
+  source;
+  drawnAt = 0;
+  draw(width2) {
+    columns = this.drawnAt = width2;
+    const theme = this.context.theme;
+    const painted2 = chartCells(this.source, width2, chartTheme(theme));
+    this.content = new StyledText(painted2 ? chartChunks(theme, painted2.grid, painted2.colors) : [fg(theme.markdown.codeBlock)(this.source)]);
+    this.wrapMode = painted2 ? "none" : "word";
+    this.height = painted2 ? painted2.grid.length : "auto";
+  }
+  onResize(width2, height) {
+    super.onResize(width2, height);
+    if (width2 > 0 && width2 !== this.drawnAt) this.draw(width2);
+  }
+};
 var installThemes = () => {
   const from = fileURLToPath(new URL("./themes/", import.meta.url));
   const to = join2(process.env.XDG_CONFIG_HOME || join2(homedir(), ".config"), "opencode", "themes");
@@ -4966,17 +5020,7 @@ var tui_default = {
         }
       ]
     }));
-    const dropChart = context.markdown.registerCodeBlockRenderer("chart", (token) => {
-      const painted2 = chartCells(token.text.replace(/\n+$/, ""), (process.stdout.columns || 80) - 4, chartTheme(context.theme));
-      if (!painted2) return void 0;
-      return new TextRenderable(context.renderer, {
-        content: new StyledText(chartChunks(context.theme, painted2.grid, painted2.colors)),
-        width: "100%",
-        height: painted2.grid.length,
-        wrapMode: "none",
-        marginTop: 1
-      });
-    });
+    const dropChart = context.markdown.registerCodeBlockRenderer("chart", (token) => new ChartRenderable(context, token.text.replace(/\n+$/, ""), gapAbove(token)));
     const dropFigure = context.markdown.registerCodeBlockRenderer("figure", (token) => {
       const lines = token.text.replace(/\n+$/, "").split("\n");
       return new TextRenderable(context.renderer, {
@@ -4984,7 +5028,7 @@ var tui_default = {
         width: "100%",
         height: lines.length,
         wrapMode: "none",
-        marginTop: 1
+        marginTop: gapAbove(token)
       });
     });
     return () => {

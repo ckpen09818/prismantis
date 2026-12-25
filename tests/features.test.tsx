@@ -43,6 +43,31 @@ test('collapsed tool groups draw one summary line', { options: { toolStyle: 'cla
   await ui.unmount()
 })
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`a ToolGroup with no calls falls back to Claude Code on ${surface}, and one with a failed call or a hook timing keeps its row`, { options: { toolStyle: 'classic' } }, async ($, on) => {
+    engine(on)
+    const mount = (calls: unknown[], isCallsOnly: boolean) => $.ui.mount({
+      plugin: 'prismantis',
+      surface,
+      component: 'ToolGroup',
+      props: { calls, isActive: false, isExpanded: false, isCallsOnly } as never,
+    })
+    const read = call('Read', { file_path: '/tmp/x' }, 'a')
+    const empty = await mount([], true)
+    expect(await empty.find({ type: 'Text', text: /^engine$/ })).toBeDefined()
+    await empty.unmount()
+
+    const timed = await mount([read], false)
+    expect(await timed.find({ type: 'Text', text: /^engine$/ })).toBeUndefined()
+    expect(await timed.find({ type: 'Text', text: /^Read 1 file$/ })).toBeDefined()
+    await timed.unmount()
+
+    const failed = await mount([read, { ...call('Read', { file_path: '/tmp/y' }, 'b'), isErrored: true }], false)
+    expect(await failed.find({ type: 'Text', text: /^ · 1 failed$/ })).toBeDefined()
+    await failed.unmount()
+  })
+}
+
 test('reads, searches and read-only shell commands count as read-only', () => {
   const shell = (command: string) => isReadOnlyCall('Bash', { command })
   expect(isReadOnlyCall('Read', { file_path: '/tmp/x' })).toBe(true)
@@ -522,7 +547,25 @@ test('standalone tool rows keep the prismantis look', async $ => {
 test('group summaries count by kind', async () => {
   expect(groupSummary([{ tool: 'Grep' }, { tool: 'Grep' }, { tool: 'Edit' }])).toBe('Searched 2 patterns, edited 1 file')
   expect(groupSummary([{ tool: 'WebSearch' }])).toBe('Fetched 1 page')
+  expect(groupSummary([{ tool: 'Bash' }, { tool: 'Read' }, { tool: 'mcp__acme__list' }], true)).toMatch(/^Running 1 command, reading 1 file, using 1 /)
 })
+
+for (const toolOutput of ['full', 'quiet'] as const) {
+  test(`a call that waits for your permission is not drawn as done, with toolOutput ${toolOutput}`, { options: { toolStyle: 'classic', toolOutput } }, async $ => {
+    const t = PRESETS['catppuccin-mocha']
+    const dotOf = async (props: object, isActive: boolean) => {
+      const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolGroup', props: { calls: [{ ...call('Bash', { command: 'curl example.com' }, 'w'), ...props }], isActive, isExpanded: false } })
+      const texts = await ui.findAll({ type: 'Text' })
+      const said = { dot: texts.find(x => /^[●○⏺◌]/.test(x.text ?? ''))?.props.color, ran: texts.some(x => /^Ran 1 command/.test(x.text ?? '')), running: texts.some(x => /^Running 1 command/.test(x.text ?? '')) }
+      await ui.unmount()
+      return said
+    }
+    expect((await dotOf({}, true)).dot).toBe(t.accent)
+    if (toolOutput === 'full') expect(await dotOf({}, true)).toMatchObject({ ran: false, running: true })
+    for (const [props, isActive] of [[{ output: { stdout: 'ok' } }, true], [{}, false]] as const) expect((await dotOf(props, isActive)).dot).toBe(t.number)
+    expect((await dotOf({ isInterrupted: true }, true)).dot).toBe(t.number)
+  })
+}
 
 test('turn footer formats durations', async () => {
   expect(formatDuration(3000)).toBe('3s')
@@ -673,6 +716,21 @@ test('surfaces terminal keeps the render hints off prompts from the desktop', { 
   await $.prompt.submit({ text: 'plan it', wait: false, origin: { kind: 'plugin', name: 'some-plugin' } })
   expect(seen.map(c => (c ?? []).includes(FIGURE_HINT))).toEqual([false, false, true, true])
 })
+
+for (const [surfaces, hinted] of [['terminal', false], ['desktop', true], ['terminal,desktop', true]] as const) {
+  test(`surfaces ${surfaces} ${hinted ? 'keeps' : 'drops'} the render hints while no surface is attached yet`, { options: { surfaces } }, async ($, on) => {
+    const seen: (readonly string[] | undefined)[] = []
+    mock.env(on, {})
+    on('session.surfaces', () => ({ value: [] }))
+    on('prompt.submit', (_, e) => {
+      seen.push(e.context)
+      return { text: e.text, context: e.context }
+    })
+    await $.prompt.submit({ text: 'plan it', wait: false, origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'plan it', wait: false, origin: { kind: 'bridge' } })
+    expect(seen.map(c => (c ?? []).includes(FIGURE_HINT))).toEqual([hinted, hinted])
+  })
+}
 
 test('no render hint when diagramHints is off', { options: { diagramHints: false } }, async ($, on) => {
   const seen: (readonly string[] | undefined)[] = []
@@ -844,7 +902,7 @@ test('a full reply draws every element itself, with the right copy buttons', asy
   expect(labels.filter(l => l === '⧉ md').length).toBe(1)
   expect(labels.filter(l => l === '⧉ source').length).toBe(3)
   expect(labels.filter(l => l === '⧉ art').length).toBe(4)
-  expect((await ui.findAll({ type: 'Box' })).some(b => b.props.flexWrap === 'wrap')).toBe(true)
+  expect((await ui.findAll({ type: 'Box' })).some(b => b.key?.startsWith('row') && b.props.flexWrap === 'wrap')).toBe(true)
   await ui.unmount()
 })
 
@@ -1009,6 +1067,27 @@ test('a bare URL ends before full-width punctuation, so the Chinese sentence aft
   await ui.unmount()
 })
 
+test('a bare URL ends before Chinese, Japanese or Korean text that follows a word, and keeps a part written in it', async $ => {
+  const text = '打开https://example.com/x看看，在https://example.com:8080上运行，https://example.com/aを見て、https://example.com/b에서 확인 https://zh.wikipedia.org/wiki/臺灣_(消歧義)/歷史。 https://example.com/s?q=臺灣&hl=zh https://例え.jp/#安装'
+  const ui = await $.ui.mount({ plugin: 'prismantis', component: 'AssistantMessage', props: { text, isFirstOfReply: true }, viewport: { columns: 300, rows: 20 }, surface: 'terminal' })
+  const links = await ui.findAll({ type: 'Link' })
+  expect(links.map(l => l.props.label)).toEqual([
+    'https://example.com/x',
+    'https://example.com:8080',
+    'https://example.com/a',
+    'https://example.com/b',
+    'https://zh.wikipedia.org/wiki/臺灣_(消歧義)/歷史',
+    'https://example.com/s?q=臺灣&hl=zh',
+    'https://例え.jp/#安装',
+  ])
+  expect(links.slice(4).map(l => l.props.href)).toEqual([
+    'https://zh.wikipedia.org/wiki/%E8%87%BA%E7%81%A3_(%E6%B6%88%E6%AD%A7%E7%BE%A9)/%E6%AD%B7%E5%8F%B2',
+    'https://example.com/s?q=%E8%87%BA%E7%81%A3&hl=zh',
+    'https://xn--r8jz45g.jp/#%E5%AE%89%E8%A3%85',
+  ])
+  await ui.unmount()
+})
+
 const run = (args: string) => ({ command: 'prismantis', args, origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 120 } })
 
 const transcript = (on: On, messages: { role: 'user' | 'assistant'; text: string }[]) => {
@@ -1073,7 +1152,7 @@ test('your prompts draw on the right under You ⬤ by default, in a bubble of th
     expect(bubble?.props.backgroundColor).toBe('#1d3928')
     expect(contrast(String(bubble?.props.backgroundColor), background)).toBeGreaterThanOrEqual(BUBBLE_STEP)
     expect(boxes.some(b => b.props.alignItems === 'flex-end' && b.props.width === '100%')).toBe(true)
-    expect((await ui.find({ type: 'Text', text: /^You {2}⬤ $/ }))?.props).toMatchObject({ color: t.diffAdded, bold: true })
+    expect((await ui.find({ type: 'Text', text: /^You ⬤ {2}$/ }))?.props).toMatchObject({ color: t.diffAdded, bold: true })
     expect((await ui.find({ type: 'Text', text: /^how many frog raids\?$/ }))?.props.color).toBe(t.heading)
     await ui.unmount()
   }
@@ -1230,7 +1309,7 @@ test('promptBorderColor and promptTextColor set the frame, label and text of you
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount(prompt('how many frog raids?', 'composer', surface))
     expect((await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')?.props.borderColor).toBe('#a05a4a')
-    expect((await ui.find({ type: 'Text', text: /^You {2}⬤ $/ }))?.props.color).toBe('#a05a4a')
+    expect((await ui.find({ type: 'Text', text: /^You ⬤ {2}$/ }))?.props.color).toBe('#a05a4a')
     expect((await ui.find({ type: 'Text', text: /^how many frog raids\?$/ }))?.props.color).toBe('#cad3f5')
     await ui.unmount()
   }
@@ -1288,6 +1367,20 @@ test('runningDot blink blinks a running tool\'s dot while the call runs and stop
   expect(await dot()).toBe('●')
   await done.unmount()
   await row.unmount()
+})
+
+test('runningDot blink blinks the dot of a group that waits for your permission, as its text says Running', { options: { toolStyle: 'classic', runningDot: 'blink' } }, async ($, on) => {
+  engine(on)
+  const clock = mock.clock(on)
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'ToolGroup', props: { calls: [call('Bash', { command: 'curl example.com' }, 'wait-1')], isActive: true, isExpanded: false } })
+  await clock.settle()
+  const seen = new Set<unknown>()
+  for (let i = 0; i < 4; i++) {
+    seen.add((await ui.find({ type: 'Text', text: /^[●◌ ]$/ }))?.children?.[0])
+    await clock.advance(500)
+  }
+  expect([...seen].sort()).toEqual([' ', '●'])
+  await ui.unmount()
 })
 
 test('runningDot blink stops blinking when a running call is refused or interrupted', { options: { toolStyle: 'classic', runningDot: 'blink' } }, async ($, on) => {
@@ -1481,6 +1574,14 @@ test('promptStyle wide draws the bubble across the full width', { options: { pro
   await ui.unmount()
 })
 
+test('promptStyle wide puts a Hebrew prompt on the right of its frame and an English one on the left', { options: { promptStyle: 'wide', rtl: 'orca' } }, async $ => {
+  for (const [text, side] of [['שלום עולם', 'flex-end'], ['hi', 'flex-start']] as const) {
+    const ui = await $.ui.mount(prompt(text))
+    expect((await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')?.props.justifyContent).toBe(side)
+    await ui.unmount()
+  }
+})
+
 test('the default bubble fits its text', async $ => {
   const ui = await $.ui.mount(prompt('hi'))
   expect((await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')?.props.width).toBe(6)
@@ -1540,7 +1641,7 @@ for (const promptStyle of ['bubble', 'framed'] as const) {
       expect(boxes.find(b => b.props.borderStyle === 'round')?.props.width).toBe('100%')
       expect(boxes.some(b => b.props.flexDirection === 'column' && b.props.width === '100%' && b.props.alignItems === 'flex-end')).toBe(true)
       expect(boxes.find(b => b.props.borderStyle === 'round')?.props.backgroundColor !== undefined).toBe(promptStyle === 'bubble')
-      expect((await ui.find({ type: 'Text', text: /^You {2}⬤ $/ }))?.props.bold).toBe(true)
+      expect((await ui.find({ type: 'Text', text: /^You ⬤ {2}$/ }))?.props.bold).toBe(true)
       await ui.unmount()
     }
   })
@@ -1581,6 +1682,65 @@ for (const promptWidth of ['fit', 'full'] as const) {
   })
 }
 
+const linesOnRight = (boxes: { props: Record<string, unknown> }[]) => boxes.some(b => b.props.flexDirection === 'column' && b.props.width === undefined && b.props.alignItems === 'flex-end')
+
+for (const promptStyle of ['bubble', 'framed'] as const) {
+  test(`promptTextAlign right lines up each line of a ${promptStyle} prompt on its right edge`, { options: { promptStyle, promptTextAlign: 'right' } }, async $ => {
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount(prompt('fix the failing test in parse.ts\nthen push', 'sdk', surface))
+      const boxes = await ui.findAll({ type: 'Box' })
+      expect(linesOnRight(boxes)).toBe(true)
+      expect(await ui.find({ type: 'Text', text: /^then push$/ })).toBeDefined()
+      await ui.unmount()
+    }
+  })
+
+  test(`a ${promptStyle} prompt keeps its lines on the left by default`, { options: { promptStyle } }, async $ => {
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount(prompt('fix the failing test in parse.ts\nthen push', 'sdk', surface))
+      const boxes = await ui.findAll({ type: 'Box' })
+      expect(linesOnRight(boxes)).toBe(false)
+      expect(boxes.find(b => b.props.borderStyle === 'round')?.props.justifyContent).toBeUndefined()
+      await ui.unmount()
+    }
+  })
+}
+
+test('promptTextAlign right with promptWidth full pushes the text to the right edge of the bubble', { options: { promptWidth: 'full', promptTextAlign: 'right' } }, async $ => {
+  const ui = await $.ui.mount(prompt('fix the failing test in parse.ts\nthen push', 'sdk'))
+  const bubble = (await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')
+  expect(bubble?.props.width).toBe('100%')
+  expect(bubble?.props.justifyContent).toBe('flex-end')
+  await ui.unmount()
+})
+
+for (const promptStyle of ['wide', 'bar', 'chevron'] as const) {
+  test(`promptStyle ${promptStyle} ignores promptTextAlign`, { options: { promptStyle, promptTextAlign: 'right' } }, async $ => {
+    const ui = await $.ui.mount(prompt('fix the failing test in parse.ts\nthen push', 'sdk'))
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(linesOnRight(boxes)).toBe(false)
+    await ui.unmount()
+  })
+}
+
+test('a Hebrew prompt in a mirroring terminal keeps its lines unaligned under promptTextAlign right', { options: { rtl: 'iterm', promptTextAlign: 'right' } }, async $ => {
+  const ui = await $.ui.mount(prompt('כמה פשיטות היו השבוע?\nומה נלמד', 'sdk'))
+  const boxes = await ui.findAll({ type: 'Box' })
+  expect(linesOnRight(boxes)).toBe(false)
+  expect(boxes.find(b => b.props.borderStyle === 'round')?.props.justifyContent).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the prompt text side setup step previews a two-line prompt each way', { options: { promptStyle: 'wide' } }, async $ => {
+  const at = setupSteps(PRESET_NAMES).findIndex(s => s.key === 'promptTextAlign')
+  const ui = await $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'CommandOutput', props: { command: 'prismantis', args: 'setup', text: setupText(setupParts(PRESET_NAMES, at)), isErrored: false }, viewport: { columns: 100, rows: 40 } })
+  const boxes = await ui.findAll({ type: 'Box' })
+  expect((await ui.findAll({ type: 'Text', text: /^then push$/ })).length).toBe(2)
+  expect(boxes.filter(b => b.props.borderStyle === 'round').length).toBeGreaterThanOrEqual(2)
+  expect(linesOnRight(boxes)).toBe(true)
+  await ui.unmount()
+})
+
 test('promptAlign left with small bubble labels puts the dot before You', { options: { promptAlign: 'left', bubbleLabels: 'small' } }, async $ => {
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount(prompt('hi', 'sdk', surface))
@@ -1594,7 +1754,7 @@ for (const promptStyle of ['off', 'wide'] as const) {
     const at = setupSteps(PRESET_NAMES).findIndex(s => s.key === 'promptAlign')
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'prismantis', surface, component: 'CommandOutput', props: { command: 'prismantis', args: 'setup', text: setupText(setupParts(PRESET_NAMES, at)), isErrored: false }, viewport: { columns: 100, rows: 40 } })
-      expect(await ui.find({ type: 'Text', text: /^You {2}⬤ $/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^You ⬤ {2}$/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /^⬤ {2}You$/ })).toBeDefined()
       await ui.unmount()
     }
@@ -1662,6 +1822,47 @@ test('a send time keeps its full width and the gap after it beside a prompt that
     expect(holder?.props?.flexShrink).toBe(0)
     await ui.unmount()
   }
+})
+
+const sentPrompt = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], text: string, surface: 'terminal' | 'desktop' = 'terminal') => {
+  mock.clock(on, { now: local(10, 9, 7, 3) })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  return $.ui.mount({ ...prompt(text, 'composer', surface), requestId: `row-${surface}` })
+}
+
+const columnEndingIn = (nodes: DrawnNode[], text: string) => nodes.find(n => (n.children?.at(-1) as DrawnNode | undefined)?.children?.[0] === text)
+
+for (const promptStyle of ['bubble', 'framed'] as const) for (const promptAlign of ['right', 'left'] as const) for (const surface of ['terminal', 'desktop'] as const) {
+  test(`clockPosition below puts the time under a ${promptStyle} prompt on the ${promptAlign} on ${surface}`, { options: { clock: '24h', clockPosition: 'below', promptStyle, promptAlign } }, async ($, on) => {
+    const ui = await sentPrompt($, on, 'how many frog raids?', surface)
+    expect((await ui.find({ type: 'Text', text: /^09:07$/ }))?.props.color).toBe(t.number)
+    expect(await ui.find({ type: 'Text', text: /^09:07 $/ })).toBeUndefined()
+    const column = columnEndingIn(nodesOf(await ui.drawn()), '09:07')
+    expect(column?.props?.alignItems).toBe(promptAlign === 'left' ? 'flex-start' : 'flex-end')
+    await ui.unmount()
+  })
+}
+
+test('clockPosition below leaves no room for the time inside the bubble', { options: { clock: '24h', clockPosition: 'below' } }, async ($, on) => {
+  const ui = await sentPrompt($, on, 'how many frog raids?')
+  expect((await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')?.props.width).toBe('how many frog raids?'.length + 4)
+  await ui.unmount()
+})
+
+for (const promptStyle of ['wide', 'bar', 'chevron'] as const) {
+  test(`promptStyle ${promptStyle} ignores clockPosition`, { options: { clock: '24h', clockPosition: 'below', promptStyle } }, async ($, on) => {
+    const ui = await sentPrompt($, on, 'how many frog raids?')
+    expect(await ui.find({ type: 'Text', text: /^09:07 $/ })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('clockPosition below draws no line under a prompt with no send time', { options: { clock: '24h', clockPosition: 'below' } }, async ($, on) => {
+  mock.clock(on, { now: local(10, 9, 7) })
+  const ui = await $.ui.mount(prompt('typed before this session'))
+  expect(await ui.find({ type: 'Text', text: /\d\d:\d\d/ })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('an old prompt row that redraws after a resume never takes a later send time', { options: { clock: '24h' } }, async ($, on) => {
@@ -1734,7 +1935,7 @@ test('a prompt an SDK host carries is yours, as the desktop app stamps every row
     const bubble = (await ui.findAll({ type: 'Box' })).find(b => b.props.borderStyle === 'round')
     expect(bubble?.props.borderColor).toBe(t.diffAdded)
     expect(bubble?.props.backgroundColor).toBe('#1d3928')
-    expect((await ui.find({ type: 'Text', text: /^You {2}⬤ $/ }))?.props.color).toBe(t.diffAdded)
+    expect((await ui.find({ type: 'Text', text: /^You ⬤ {2}$/ }))?.props.color).toBe(t.diffAdded)
     await ui.unmount()
   }
 })
@@ -3479,15 +3680,15 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
     return { value: e.value }
   })
   const steps = setupSteps(PRESET_NAMES)
-  expect(steps.map(s => s.key)).toEqual(['theme', 'promptStyle', 'replyStyle', 'tableStyle', 'codeStyle', 'toolOutput', 'diffStyle', 'toolStyle', 'headingStyle', 'tableLayout', 'taskStyle', 'listMarker', 'copyButtonStyle', 'bubbleLabels', 'promptAlign', 'promptWidth', 'clock', 'pieStyle', 'statusMatrix', 'testMatrix', 'benchTable', 'schemaTable', 'compareTable', 'apiTable', 'kvTable', 'groupTable', 'heatTable', 'treeTable', 'pivotTable', 'desktopColors', 'planStyle', 'scriptStyle', 'shellEdits', 'proseStyle'])
+  expect(steps.map(s => s.key)).toEqual(['theme', 'promptStyle', 'replyStyle', 'tableStyle', 'codeStyle', 'toolOutput', 'diffStyle', 'toolStyle', 'headingStyle', 'tableLayout', 'taskStyle', 'listMarker', 'copyButtonStyle', 'bubbleLabels', 'promptAlign', 'promptWidth', 'promptTextAlign', 'clock', 'clockPosition', 'pieStyle', 'statusMatrix', 'testMatrix', 'benchTable', 'schemaTable', 'compareTable', 'apiTable', 'kvTable', 'groupTable', 'heatTable', 'treeTable', 'pivotTable', 'desktopColors', 'backdrop', 'flowStyle', 'planStyle', 'scriptStyle', 'shellEdits', 'proseStyle', 'thinkingStyle'])
   for (const step of steps.slice(1)) for (const value of step.options) expect(resolveStyle({ [step.key]: value })[step.key]).toBe(value)
   expect(steps[0]!.options).toEqual(PRESET_NAMES)
   expect(steps.find(s => s.key === 'copyButtonStyle')?.note).toContain('`hover` puts a dim ⧉ beside each block instead and shows its buttons only while the pointer is on that ⧉')
   expect(setupParts(PRESET_NAMES, 0).head.startsWith('## Setup 1/6: Theme')).toBe(true)
   expect(setupParts(PRESET_NAMES, 5).head.startsWith('## Setup 6/6: Tool output')).toBe(true)
   expect(setupParts(PRESET_NAMES, 5).tail).not.toContain('Skip with')
-  expect(setupParts(PRESET_NAMES, 6).head.startsWith('## More styles 1/28: Diffs')).toBe(true)
-  expect(SETUP_ESSENTIALS_DONE).toContain('walks 28 more styles')
+  expect(setupParts(PRESET_NAMES, 6).head.startsWith('## More styles 1/33: Diffs')).toBe(true)
+  expect(SETUP_ESSENTIALS_DONE).toContain('walks 33 more styles')
   expect((await setupRun($, 'setup')).text).toBe(SETUP_PANE_OPENED)
   expect((await setupRun($, 'setup more')).text).toBe(SETUP_PANE_OPENED)
   expect((await setupRun($, 'setup theme')).text).toBe(setupText(setupParts(PRESET_NAMES, 0)))
@@ -3506,21 +3707,26 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
   expect((await setupRun($, 'setup labels small')).text).toBe(`Bubble labels set to small.\n\n${setupText(setupParts(PRESET_NAMES, 14))}`)
   expect((await setupRun($, 'setup prompt-side left')).text).toBe(`Prompt side set to left.\n\n${setupText(setupParts(PRESET_NAMES, 15))}`)
   expect((await setupRun($, 'setup prompt-width full')).text).toBe(`Prompt width set to full.\n\n${setupText(setupParts(PRESET_NAMES, 16))}`)
-  expect((await setupRun($, 'setup clock 24h')).text).toBe(`Times set to 24h.\n\n${setupText(setupParts(PRESET_NAMES, 17))}`)
-  expect((await setupRun($, 'setup pies bars')).text).toBe(`Pie charts set to bars.\n\n${setupText(setupParts(PRESET_NAMES, 18))}`)
-  expect((await setupRun($, 'setup schema-table full')).text).toBe(`Schema set to full.\n\n${setupText(setupParts(PRESET_NAMES, 22))}`)
-  expect((await setupRun($, 'setup compare-table full')).text).toBe(`Comparison set to full.\n\n${setupText(setupParts(PRESET_NAMES, 23))}`)
-  expect((await setupRun($, 'setup api-table full')).text).toBe(`API reference set to full.\n\n${setupText(setupParts(PRESET_NAMES, 24))}`)
-  expect((await setupRun($, 'setup kv-table full')).text).toBe(`Key-value set to full.\n\n${setupText(setupParts(PRESET_NAMES, 25))}`)
-  expect((await setupRun($, 'setup group-table count')).text).toBe(`Groups set to count.\n\n${setupText(setupParts(PRESET_NAMES, 26))}`)
-  expect((await setupRun($, 'setup heat-table bars')).text).toBe(`Heatmap set to bars.\n\n${setupText(setupParts(PRESET_NAMES, 27))}`)
-  expect((await setupRun($, 'setup tree-table branch')).text).toBe(`Tree set to branch.\n\n${setupText(setupParts(PRESET_NAMES, 28))}`)
-  expect((await setupRun($, 'setup pivot-table transpose')).text).toBe(`Pivot set to transpose.\n\n${setupText(setupParts(PRESET_NAMES, 29))}`)
-  expect((await setupRun($, 'setup desktop match')).text).toBe(`Desktop app colors set to match.\n\n${setupText(setupParts(PRESET_NAMES, 30))}`)
-  expect((await setupRun($, 'setup plans card')).text).toBe(`Plans set to card.\n\n${setupText(setupParts(PRESET_NAMES, 31))}`)
-  expect((await setupRun($, 'setup scripts chip')).text).toBe(`Code Mode scripts set to chip.\n\n${setupText(setupParts(PRESET_NAMES, 32))}`)
-  expect((await setupRun($, 'setup shell-edits list')).text).toBe(`Shell command edits set to list.\n\n${setupText(setupParts(PRESET_NAMES, 33))}`)
-  expect((await setupRun($, 'setup prose shaped')).text).toBe(`Prose style set to shaped.\n\n${SETUP_DONE}`)
+  expect((await setupRun($, 'setup prompt-text right')).text).toBe(`Prompt text side set to right.\n\n${setupText(setupParts(PRESET_NAMES, 17))}`)
+  expect((await setupRun($, 'setup clock 24h')).text).toBe(`Times set to 24h.\n\n${setupText(setupParts(PRESET_NAMES, 18))}`)
+  expect((await setupRun($, 'setup prompt-time below')).text).toBe(`Prompt time position set to below.\n\n${setupText(setupParts(PRESET_NAMES, 19))}`)
+  expect((await setupRun($, 'setup pies bars')).text).toBe(`Pie charts set to bars.\n\n${setupText(setupParts(PRESET_NAMES, 20))}`)
+  expect((await setupRun($, 'setup schema-table full')).text).toBe(`Schema set to full.\n\n${setupText(setupParts(PRESET_NAMES, 24))}`)
+  expect((await setupRun($, 'setup compare-table full')).text).toBe(`Comparison set to full.\n\n${setupText(setupParts(PRESET_NAMES, 25))}`)
+  expect((await setupRun($, 'setup api-table full')).text).toBe(`API reference set to full.\n\n${setupText(setupParts(PRESET_NAMES, 26))}`)
+  expect((await setupRun($, 'setup kv-table full')).text).toBe(`Key-value set to full.\n\n${setupText(setupParts(PRESET_NAMES, 27))}`)
+  expect((await setupRun($, 'setup group-table count')).text).toBe(`Groups set to count.\n\n${setupText(setupParts(PRESET_NAMES, 28))}`)
+  expect((await setupRun($, 'setup heat-table bars')).text).toBe(`Heatmap set to bars.\n\n${setupText(setupParts(PRESET_NAMES, 29))}`)
+  expect((await setupRun($, 'setup tree-table branch')).text).toBe(`Tree set to branch.\n\n${setupText(setupParts(PRESET_NAMES, 30))}`)
+  expect((await setupRun($, 'setup pivot-table transpose')).text).toBe(`Pivot set to transpose.\n\n${setupText(setupParts(PRESET_NAMES, 31))}`)
+  expect((await setupRun($, 'setup desktop match')).text).toBe(`Desktop app colors set to match.\n\n${setupText(setupParts(PRESET_NAMES, 32))}`)
+  expect((await setupRun($, 'setup backdrop glow')).text).toBe(`Desktop app backdrop set to glow.\n\n${setupText(setupParts(PRESET_NAMES, 33))}`)
+  expect((await setupRun($, 'setup flows cards')).text).toBe(`Desktop app flowcharts set to cards.\n\n${setupText(setupParts(PRESET_NAMES, 34))}`)
+  expect((await setupRun($, 'setup plans card')).text).toBe(`Plans set to card.\n\n${setupText(setupParts(PRESET_NAMES, 35))}`)
+  expect((await setupRun($, 'setup scripts chip')).text).toBe(`Code Mode scripts set to chip.\n\n${setupText(setupParts(PRESET_NAMES, 36))}`)
+  expect((await setupRun($, 'setup shell-edits list')).text).toBe(`Shell command edits set to list.\n\n${setupText(setupParts(PRESET_NAMES, 37))}`)
+  expect((await setupRun($, 'setup prose shaped')).text).toBe(`Prose style set to shaped.\n\n${setupText(setupParts(PRESET_NAMES, 38))}`)
+  expect((await setupRun($, 'setup thinking summary')).text).toBe(`Thinking display set to summary.\n\n${SETUP_DONE}`)
   expect(writes).toEqual([
     { key: 'prismantis.theme', value: 'nord' },
     { key: 'prismantis.promptStyle', value: 'bar' },
@@ -3537,7 +3743,9 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
     { key: 'prismantis.bubbleLabels', value: 'small' },
     { key: 'prismantis.promptAlign', value: 'left' },
     { key: 'prismantis.promptWidth', value: 'full' },
+    { key: 'prismantis.promptTextAlign', value: 'right' },
     { key: 'prismantis.clock', value: '24h' },
+    { key: 'prismantis.clockPosition', value: 'below' },
     { key: 'prismantis.pieStyle', value: 'bars' },
     { key: 'prismantis.schemaTable', value: 'full' },
     { key: 'prismantis.compareTable', value: 'full' },
@@ -3548,17 +3756,27 @@ test('/prismantis setup walks the essential steps, then more styles, saves each 
     { key: 'prismantis.treeTable', value: 'branch' },
     { key: 'prismantis.pivotTable', value: 'transpose' },
     { key: 'prismantis.desktopColors', value: 'match' },
+    { key: 'prismantis.backdrop', value: 'glow' },
+    { key: 'prismantis.flowStyle', value: 'cards' },
     { key: 'prismantis.planStyle', value: 'card' },
     { key: 'prismantis.scriptStyle', value: 'chip' },
     { key: 'prismantis.shellEdits', value: 'list' },
     { key: 'prismantis.proseStyle', value: 'shaped' },
+    { key: 'prismantis.thinkingStyle', value: 'summary' },
   ])
   expect((await setupRun($, 'setup tasks')).text).toBe(setupText(setupParts(PRESET_NAMES, 10)))
   expect((await setupRun($, 'setup table-layout')).text).toBe(setupText(setupParts(PRESET_NAMES, 9)))
   expect((await setupRun($, 'setup tables 9')).text?.startsWith('Unknown tables pick "9".')).toBe(true)
   expect((await setupRun($, 'setup colors')).text?.startsWith('Unknown setup step "colors".')).toBe(true)
-  expect(writes).toHaveLength(30)
+  expect(writes).toHaveLength(35)
   expect(setupText(setupParts(PRESET_NAMES, 7))).toContain('`tree-bold` or `classic`')
+})
+
+test('a Claude Code with no desktop theme starts and switches themes with the desktop options on', { options: { desktopColors: 'match', backdrop: 'glow' } }, async ($, on) => {
+  mock.env(on, {})
+  on('config.set', (_, e) => ({ value: e.value }))
+  await startSession($, on)
+  expect((await setupRun($, 'theme nord')).text).toBe('Theme set to nord.')
 })
 
 test('/prismantis setup more in a session with no terminal walks the more styles in the transcript from their first step', async ($, on) => {
@@ -3615,37 +3833,43 @@ test('/prismantis setup opens a pane in the terminal: arrows move through the st
   expect(panes).toEqual(['open prismantis-setup', 'close prismantis-setup'])
   expect(toasts.at(-1)).toBe(`Tool output set to quiet. ${SETUP_ESSENTIALS_DONE}`)
   expect((await setupRun($, 'setup more')).text).toBe(SETUP_PANE_OPENED)
-  expect(await pane.find({ type: 'Text', text: /More styles 1\/28: Diffs/ })).toBeTruthy()
-  for (const [step, value] of [['diffs', 'bar'], ['tools', 'tree-bold'], ['headings', 'uppercase'], ['table-layout', 'auto'], ['tasks', 'progress'], ['lists', 'dash'], ['copy', 'hover'], ['labels', 'small'], ['prompt-side', 'left'], ['prompt-width', 'full'], ['clock', '24h'], ['pies', 'bars'], ['status-matrix', 'color'], ['test-report', 'report'], ['bench-table', 'trend']] as const) await pane.press({ key: `pick:${step}:${value}` })
-  expect(await pane.find({ type: 'Text', text: /More styles 16\/28: Schema/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 1\/33: Diffs/ })).toBeTruthy()
+  for (const [step, value] of [['diffs', 'bar'], ['tools', 'tree-bold'], ['headings', 'uppercase'], ['table-layout', 'auto'], ['tasks', 'progress'], ['lists', 'dash'], ['copy', 'hover'], ['labels', 'small'], ['prompt-side', 'left'], ['prompt-width', 'full'], ['prompt-text', 'right'], ['clock', '24h'], ['prompt-time', 'below'], ['pies', 'bars'], ['status-matrix', 'color'], ['test-report', 'report'], ['bench-table', 'trend']] as const) await pane.press({ key: `pick:${step}:${value}` })
+  expect(await pane.find({ type: 'Text', text: /More styles 18\/33: Schema/ })).toBeTruthy()
   await pane.press({ key: 'pick:schema-table:full' })
-  expect(await pane.find({ type: 'Text', text: /More styles 17\/28: Comparison/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 19\/33: Comparison/ })).toBeTruthy()
   await pane.press({ key: 'pick:compare-table:full' })
-  expect(await pane.find({ type: 'Text', text: /More styles 18\/28: API reference/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 20\/33: API reference/ })).toBeTruthy()
   await pane.press({ key: 'pick:api-table:full' })
-  expect(await pane.find({ type: 'Text', text: /More styles 19\/28: Key-value/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 21\/33: Key-value/ })).toBeTruthy()
   await pane.press({ key: 'pick:kv-table:full' })
-  expect(await pane.find({ type: 'Text', text: /More styles 20\/28: Groups/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 22\/33: Groups/ })).toBeTruthy()
   await pane.press({ key: 'pick:group-table:count' })
-  expect(await pane.find({ type: 'Text', text: /More styles 21\/28: Heatmap/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 23\/33: Heatmap/ })).toBeTruthy()
   await pane.press({ key: 'pick:heat-table:bars' })
-  expect(await pane.find({ type: 'Text', text: /More styles 22\/28: Tree/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 24\/33: Tree/ })).toBeTruthy()
   await pane.press({ key: 'pick:tree-table:branch' })
-  expect(await pane.find({ type: 'Text', text: /More styles 23\/28: Pivot/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 25\/33: Pivot/ })).toBeTruthy()
   await pane.press({ key: 'pick:pivot-table:transpose' })
-  expect(await pane.find({ type: 'Text', text: /More styles 24\/28: Desktop app colors/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 26\/33: Desktop app colors/ })).toBeTruthy()
   await pane.press({ key: 'pick:desktop:match' })
-  expect(await pane.find({ type: 'Text', text: /More styles 25\/28: Plans/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 27\/33: Desktop app backdrop/ })).toBeTruthy()
+  await pane.press({ key: 'pick:backdrop:glow' })
+  expect(await pane.find({ type: 'Text', text: /More styles 28\/33: Desktop app flowcharts/ })).toBeTruthy()
+  await pane.press({ key: 'pick:flows:cards' })
+  expect(await pane.find({ type: 'Text', text: /More styles 29\/33: Plans/ })).toBeTruthy()
   await pane.press({ key: 'pick:plans:card' })
-  expect(await pane.find({ type: 'Text', text: /More styles 26\/28: Code Mode scripts/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 30\/33: Code Mode scripts/ })).toBeTruthy()
   await pane.press({ key: 'pick:scripts:chip' })
-  expect(await pane.find({ type: 'Text', text: /More styles 27\/28: Shell command edits/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 31\/33: Shell command edits/ })).toBeTruthy()
   await pane.press({ key: 'pick:shell-edits:list' })
-  expect(await pane.find({ type: 'Text', text: /More styles 28\/28: Prose style/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Text', text: /More styles 32\/33: Prose style/ })).toBeTruthy()
   await pane.press({ key: 'pick:prose:shaped' })
-  expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.promptStyle=bar', 'prismantis.replyStyle=solid', 'prismantis.tableStyle=grid', 'prismantis.codeStyle=framed', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.toolStyle=tree-bold', 'prismantis.headingStyle=uppercase', 'prismantis.tableLayout=auto', 'prismantis.taskStyle=progress', 'prismantis.listMarker=dash', 'prismantis.copyButtonStyle=hover', 'prismantis.bubbleLabels=small', 'prismantis.promptAlign=left', 'prismantis.promptWidth=full', 'prismantis.clock=24h', 'prismantis.pieStyle=bars', 'prismantis.statusMatrix=color', 'prismantis.testMatrix=report', 'prismantis.benchTable=trend', 'prismantis.schemaTable=full', 'prismantis.compareTable=full', 'prismantis.apiTable=full', 'prismantis.kvTable=full', 'prismantis.groupTable=count', 'prismantis.heatTable=bars', 'prismantis.treeTable=branch', 'prismantis.pivotTable=transpose', 'prismantis.desktopColors=match', 'prismantis.planStyle=card', 'prismantis.scriptStyle=chip', 'prismantis.shellEdits=list', 'prismantis.proseStyle=shaped'])
+  expect(await pane.find({ type: 'Text', text: /More styles 33\/33: Thinking display/ })).toBeTruthy()
+  await pane.press({ key: 'pick:thinking:summary' })
+  expect(writes.map(w => `${w.key}=${String(w.value)}`)).toEqual(['prismantis.theme=nord', 'prismantis.promptStyle=bar', 'prismantis.replyStyle=solid', 'prismantis.tableStyle=grid', 'prismantis.codeStyle=framed', 'prismantis.toolOutput=quiet', 'prismantis.diffStyle=bar', 'prismantis.toolStyle=tree-bold', 'prismantis.headingStyle=uppercase', 'prismantis.tableLayout=auto', 'prismantis.taskStyle=progress', 'prismantis.listMarker=dash', 'prismantis.copyButtonStyle=hover', 'prismantis.bubbleLabels=small', 'prismantis.promptAlign=left', 'prismantis.promptWidth=full', 'prismantis.promptTextAlign=right', 'prismantis.clock=24h', 'prismantis.clockPosition=below', 'prismantis.pieStyle=bars', 'prismantis.statusMatrix=color', 'prismantis.testMatrix=report', 'prismantis.benchTable=trend', 'prismantis.schemaTable=full', 'prismantis.compareTable=full', 'prismantis.apiTable=full', 'prismantis.kvTable=full', 'prismantis.groupTable=count', 'prismantis.heatTable=bars', 'prismantis.treeTable=branch', 'prismantis.pivotTable=transpose', 'prismantis.desktopColors=match', 'prismantis.backdrop=glow', 'prismantis.flowStyle=cards', 'prismantis.planStyle=card', 'prismantis.scriptStyle=chip', 'prismantis.shellEdits=list', 'prismantis.proseStyle=shaped', 'prismantis.thinkingStyle=summary'])
   expect(panes).toEqual(['open prismantis-setup', 'close prismantis-setup', 'open prismantis-setup', 'close prismantis-setup'])
-  expect(toasts.at(-1)).toBe('Prose style set to shaped. Setup done.')
+  expect(toasts.at(-1)).toBe('Thinking display set to summary. Setup done.')
   await pane.unmount()
 })
 
@@ -3734,8 +3958,8 @@ test('/prismantis setup in the pane keeps to the rows it is given when the list 
   paneStandIn(on, [])
   await setupRun($, 'setup')
   const mount = (bodyRows: number) => $.ui.mount({ plugin: 'prismantis', surface: 'terminal', component: 'Pane', requestId: 'prismantis-setup', props: { title: 'prismantis setup', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} }, viewport: { columns: 100, rows: 40 } })
-  const fits = await mount(27)
-  expect((await fits.findAll({ type: 'Box' })).filter(b => b.props.height === 27 && b.props.overflow === 'hidden')).toHaveLength(1)
+  const fits = await mount(28)
+  expect((await fits.findAll({ type: 'Box' })).filter(b => b.props.height === 28 && b.props.overflow === 'hidden')).toHaveLength(1)
   await fits.unmount()
   const tight = await mount(20)
   expect((await tight.findAll({ type: 'Box' })).filter(b => b.props.height !== undefined)).toHaveLength(0)
@@ -3917,7 +4141,7 @@ expect((await status.findAll({ type: 'Text', text: /^✓$/ })).filter(n => n.pro
   await copy.unmount()
   const prompts = await mount(step('prompts'))
   expect(await prompts.findAll({ type: 'Text', text: /fix the failing test/ })).toHaveLength(6)
-  expect((await prompts.findAll({ type: 'Text', text: /^You {2}⬤ $/ })).filter(n => n.props.bold)).toHaveLength(2)
+  expect((await prompts.findAll({ type: 'Text', text: /^You ⬤ {2}$/ })).filter(n => n.props.bold)).toHaveLength(2)
   await prompts.unmount()
   const replies = await mount(step('replies'))
   expect((await replies.findAll({ type: 'Text', text: /^⬤ {2}Claude$/ })).filter(n => n.props.bold)).toHaveLength(4)
@@ -3928,7 +4152,7 @@ expect((await status.findAll({ type: 'Text', text: /^✓$/ })).filter(n => n.pro
   await replies.unmount()
   const labels = await mount(step('labels'))
   expect(await labels.findAll({ type: 'Text', text: /fix the failing test/ })).toHaveLength(3)
-  expect((await labels.findAll({ type: 'Text', text: /^You {2}⬤ $/ })).filter(n => n.props.bold)).toHaveLength(1)
+  expect((await labels.findAll({ type: 'Text', text: /^You ⬤ {2}$/ })).filter(n => n.props.bold)).toHaveLength(1)
   expect((await labels.findAll({ type: 'Text', text: /^You ● $/ })).filter(n => n.props.bold)).toHaveLength(1)
   expect((await labels.findAll({ type: 'Text', text: /^⬤ {2}Claude$/ })).filter(n => n.props.bold)).toHaveLength(1)
   expect((await labels.findAll({ type: 'Text', text: /^● Claude$/ })).filter(n => n.props.bold)).toHaveLength(1)
@@ -3938,6 +4162,10 @@ expect((await status.findAll({ type: 'Text', text: /^✓$/ })).filter(n => n.pro
   expect(await clock.findAll({ type: 'Text', text: /^2:32 PM ?$/ })).toHaveLength(2)
   expect(await clock.findAll({ type: 'Text', text: /fix the failing test/ })).toHaveLength(3)
   await clock.unmount()
+  const promptTime = await mount(step('prompt-time'))
+  expect(await promptTime.findAll({ type: 'Text', text: /^14:32 $/ })).toHaveLength(1)
+  expect(await promptTime.findAll({ type: 'Text', text: /^14:32$/ })).toHaveLength(1)
+  await promptTime.unmount()
   const tools = await mount(step('tools'))
   expect(await tools.find({ type: 'Text', text: /⎿/ })).toBeTruthy()
   expect(await tools.findAll({ type: 'Text', text: /^Read$/ })).toHaveLength(4)

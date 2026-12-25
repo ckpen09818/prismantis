@@ -4,15 +4,27 @@
 
 ## Themes
 
-![The same reply in all 18 color themes, thirteen dark and five light: a tip box, a task list, a flowchart and a bar chart](themes.png)
+![The same reply in all 19 color themes, thirteen dark and six light: a tip box, a task list, a flowchart and a bar chart](themes.png)
 
 ![Random theme: plain Claude Code on the left, prismantis with theme random on the right](compare/random-theme.png)
 
 Dark: `catppuccin-mocha` (default), `dracula`, `nord`, `tokyo-night`, `gruvbox-dark`, `rose-pine`, `everforest`, `github-dark`, `one-dark`, `solarized-dark`, `neon`, `kanagawa-wave`, `morning-haze`.
 
-Light: `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `github-light`, `solarized-light`.
+Light: `catppuccin-latte`, `gruvbox-light`, `rose-pine-dawn`, `github-light`, `solarized-light`, `bailu-light`.
 
 `mono` drops the palette for bold and dim; alerts keep their colors. Switch with `/prismantis theme nord`, or run `/prismantis` for the help screen with every theme. Every palette is MIT licensed and credited in [THIRD_PARTY_NOTICES.md](../plugin/THIRD_PARTY_NOTICES.md).
+
+### Follow light and dark
+
+Set `themeLight` in `/config` to draw a second theme while macOS is in light mode. `theme` is then the one for dark mode:
+
+```json
+{ "theme": "catppuccin-mocha", "themeLight": "catppuccin-latte" }
+```
+
+A running session switches by itself, replies already on screen included, usually within 10 seconds: that is how long macOS can take to save the setting to its preferences file. Claude Code watches that file and tells prismantis when it changes, so nothing runs in between. Turned on in the middle of a session, it follows when you send a prompt, and by itself from the next session on. On a computer with managed settings, or with a Team or Enterprise account, Claude Code does not pass file changes to installed plugins, so there it follows when you send a prompt. `/prismantis theme` shows both themes and the one drawing now, and `/prismantis theme <name>` sets the one for dark mode. Your `*Color` overrides apply to both.
+
+It follows the system setting, on macOS only. A terminal with a light or dark setting of its own can differ from it, and on Linux and Windows, or when the file can't be read, `theme` draws. It's off by default, and nothing is read while it is off.
 
 ### Full app themes for Claude Code desktop
 
@@ -25,6 +37,19 @@ In the Claude Code desktop app, prismantis can paint the whole Code tab in the t
 To go back, run `/prismantis setup desktop off` (or set it to `off` in `/config`): prismantis clears its colors once and the app's own look returns. The colors come from each palette through prismantis's own mapper, which holds text to a contrast floor so the app doesn't refuse the theme. Your `*Color` overrides carry over, like `accentColor`.
 
 There's one desktop theme per session, so with `match` on, prismantis and another mod that sets desktop colors or a backdrop replace each other; use one at a time. The terminal, VS Code and older Claude Code versions keep their own colors, and prismantis skips the call there without a message.
+
+### A backdrop for the desktop app
+
+`backdrop` draws something behind the conversation in the Claude Code desktop and mobile apps, in the colors of your theme. It's off until you pick one, with `/prismantis setup backdrop glow` or in `/config`, and needs Claude Code **2.1.325** or later.
+
+| `backdrop` | What it draws | |
+|---|---|---|
+| `off` (default) | nothing, the app's own background | |
+| `still` | a gradient in the theme's colors | ![A reply over the still backdrop in the Claude Code desktop app](desktop/backdrop-still.png) |
+| `grid` | a faint grid that moves slowly, over a low light | ![A reply over the grid backdrop in the Claude Code desktop app](desktop/backdrop-grid.png) |
+| `glow` | two soft lights that drift | ![A reply over the glow backdrop in the Claude Code desktop app](desktop/backdrop-glow.png) |
+
+It works with `desktopColors` on or off. With `match`, the text colors move just enough to keep their contrast over the backdrop. With `off`, the app keeps its own text colors and only its light or dark mode follows the theme. `grid` and `glow` stop moving when your system asks for reduced motion, and a tinted layer over them keeps text readable. A reply drawn as a card covers the backdrop, so it shows around the card. `/prismantis setup backdrop off` takes it away.
 
 ## Your prompts
 
@@ -48,12 +73,24 @@ What you type, at the prompt or through Remote Control, draws in the theme's col
 |---|---|
 | ![your prompt in a green bubble across the whole width under You on the right, above Claude's reply](prompts/full-bubble.png) | ![a prompt in a green frame with no fill across the whole width under You on the right, above Claude's reply](prompts/full-framed.png) |
 
+`promptTextAlign: right` lines up each line of a `bubble` or `framed` prompt on its right edge, so a short line under a long one sits against the side the prompt is on. It shows most when `promptBorderColor` matches the background and the frame disappears: with `left`, the default, a short line then seems to float in the middle of the screen. A line too long for the bubble wraps from the left as before. Right-to-left prompts always line up on the right, and the other styles ignore it.
+
+| `right` with `bubble` | `right` with `framed` |
+|---|---|
+| ![a three-line prompt in a green bubble, each line ending at its right edge](prompts/text-right-bubble.png) | ![a three-line prompt in a green frame with no fill, each line ending at its right edge](prompts/text-right-framed.png) |
+
 `clock` adds the time: each prompt shows when you sent it, and the line that closes each turn when it finished (`✻ Baked for 1m 55s · 14:32`). It reads `24h` or `12h`, and a time from another day gets its date. With `promptStyle: off` the time goes in front of Claude Code's own prompt row. Off by default.
 
 | `clock` | on a prompt | and on a turn's last line |
 |---|---|---|
 | `24h` | ![a prompt bubble that starts with the time it was sent](clock/prompt.png) | ![a turn line that ends with the time it finished](clock/turn.png) |
 | `12h` | ![a prompt bubble that starts with 5:45 PM](clock/prompt-12h.png) | ![a turn line that ends with 5:45 PM](clock/turn-12h.png) |
+
+`clockPosition: below` moves the time of a `bubble` or `framed` prompt under it, on the side the prompt sits on, like a chat app, so your text gets the whole bubble. `inside`, the default, keeps it before your text. The other styles ignore it.
+
+| `below` with `bubble` | `below` with `framed` |
+|---|---|
+| ![a prompt in a green bubble with the time under its right edge](clock/below-bubble.png) | ![a prompt in a green frame with no fill and the time under its right edge](clock/below-framed.png) |
 
 `replyStyle` does the same for Claude's replies, so the two sides of the conversation read apart at a glance. Its default, `auto`, draws them as `bubble` while your prompts are a `bubble` and as `off` with any other `promptStyle`. `bubble` heads a reply with `⬤ Claude` and draws it in a rounded frame of Claude's orange, as Claude Code's theme draws it, on a midnight blue fill a step off the background, `solid` fills it to the edge with half blocks top and bottom and no frame, `framed` keeps the frame with no fill. A reply that calls tools between its sentences draws one bubble per block of text, and only the first gets `⬤ Claude`. In a theme with no colors to fill with, such as `mono`, `solid` draws the frame. `off` keeps the dot before the first line. `bubbleLabels` sets the `You ⬤` and `⬤ Claude` labels over the bubbles: `large` (the default), `small` with the dot `●`, or `off` for frames alone.
 
@@ -100,9 +137,9 @@ Paths open their file or folder on click, as do `file://` links that show their 
 
 Links that open a file in an editor are clickable from Claude Code 2.1.294 on: `vscode://file/…`, `vscode-insiders://file/…`, `cursor://file/…`, `windsurf://file/…` and `zed://file/…`, with an optional `:line` or `:line:column`. Other links of these editors stay text, the label then the target, since they reach extensions or actions such as cloning a repository or opening settings.
 
-Obsidian links that open a note, `obsidian://open` and `obsidian:///path`, open Obsidian on click from Claude Code 2.1.294 on, outside fullscreen mode, where the terminal opens the click. In fullscreen mode Claude Code opens the click itself and refuses `obsidian:`, so these links stay text there. One that carries `append` or `prepend` or targets a file Obsidian would hand to another app, such as a `.app` or `.command`, any other Obsidian action such as `new` or a plugin's `adv-uri`, and links to any other app stay text, so a click cannot write a note or run a command.
+Obsidian links that open a note, `obsidian://open` and `obsidian:///path`, open Obsidian on click from Claude Code 2.1.294 on, outside fullscreen mode, where the terminal opens the click. In [Orca](compatibility.md#orca), which opens only web and file links, they stay text, and editor links do too outside fullscreen mode. In fullscreen mode Claude Code opens the click itself and refuses `obsidian:`, so these links stay text there. One that carries `append` or `prepend` or targets a file Obsidian would hand to another app, such as a `.app` or `.command`, any other Obsidian action such as `new` or a plugin's `adv-uri`, and links to any other app stay text, so a click cannot write a note or run a command.
 
-With `namedFileLinks` on, a `file://` link to a file under your home folder, such as `[the draft](file:///Users/me/drafts/x.txt)`, draws as its name alone and still opens the file on click, in a terminal that draws hyperlinks. Without it, a file link whose name is not its own path draws as its name and target, so it cannot hide where a click goes. A link outside your home folder, one with `..` or `.` in its path, one whose text is itself a path, a launcher, and every file link in a terminal that draws no hyperlinks keep showing the target. The check reads the written path, so a symbolic link under your home folder that points elsewhere still counts as under home.
+With `namedFileLinks` on, a `file://` link to a file under your home folder or the session's project folder, such as `[the draft](file:///Users/me/drafts/x.txt)`, draws as its name alone and still opens the file on click, in a terminal that draws hyperlinks. Without it, a file link whose name is not its own path draws as its name and target, so it cannot hide where a click goes. A link outside both folders, one with `..` or `.` in its path, one whose text is itself a path, a launcher, and every file link in a terminal that draws no hyperlinks keep showing the target. The check reads the written path, so a symbolic link under either folder that points elsewhere still counts as under it. On Windows the drive letter matches in either case, and folder names only as written.
 
 With `slackTeams` set to `host=id` pairs, such as `example.slack.com=T0123456789` (the enterprise id `E...` for an Enterprise Grid host like `acme.enterprise.slack.com`), a message link to one of those hosts, such as `https://example.slack.com/archives/C0123456789/p1700000000000100`, opens the message in the Slack app on click, in fullscreen mode too, from Claude Code 2.1.294 on in a terminal that draws hyperlinks. A reply's link opens its thread. The link keeps its text and color and copies as the web link. Links to other hosts, links on desktop, and every link while `slackTeams` is empty stay web links. Find the id in a `slack://` link Slack gives you, or ask your Slack admin.
 
