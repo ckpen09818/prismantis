@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderInput, RenderPropsOf, RenderSurface } from 'claude-code'
+import type { EngineInterface, PluginOptions, PromptOrigin, Register, RenderElement, RenderInput, RenderPropsOf, RenderSurface, ThemeSetArgs } from 'claude-code'
 
 import { clockText, endedAt, promptKey, sentAt, withRecord } from './clock'
 import type { Formula } from './latex'
@@ -7,22 +7,28 @@ import { LATEX_DPR, LATEX_FONT_PX, MAX_IMAGE_BYTES, fitImage, fitsImage, imageFi
 import type { Block } from './markdown'
 import { nestedBlocks, parse } from './markdown'
 import type { ClipboardBackend, HelperCommand } from './clipboard'
-import { artColors, clipboardCommand, drawsImages, imageCommand } from './clipboard'
+import { CLIPBOARD_COUNT, artColors, clipboardCommand, drawsImages, imageCommand, opensPages } from './clipboard'
 import { FIGURE_HINT } from './figure'
 import { drawDiagrams } from './mermaid'
+import type { Gate } from './gate'
+import { drawTogether } from './gate'
 import type { Nav, NavWay } from './nav'
 import { navConfirmed, navPress, navRefused, newNav, noteSeen, spotsOf, textKey, toolKey } from './nav'
 import type { CallWatch, CopyButton, DrawPaste, Drawn, Fold, Hues, Script, TerminalEnv, Avatar } from './render'
-import { MARK, SCRIPT_SHOW, SCRIPT_TOOL, bashEdits, chipLabel, drawScript, dropRunning, scriptChip, lineCount, drawMath, drawsHyperlinks, editNotes, fileRoot, hasShellOutput, instanceKey, isPlan, isReadOnlyCall, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, planBlock, drawsOwnFill, planRoom, toolPathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderDiffOutput, diffOutput, resultText, renderExpandedCall, renderFailure, renderPlan, renderPlanHead, renderReply, renderShellResult, renderToolGroup, renderToolText, renderToolRow, renderTurnDuration, swapTurnLine, renderUserPrompt, promptSource, replyRoom, replyStyleFor, scriptLines, takesClickableMarks, takesEditorLinks, takesHttpLinks, takesMonoText, watchCalls, withoutBashEdits, agentName, markPress, rememberPress } from './render'
+import { MARK, agentName, markPress, rememberPress, SCRIPT_SHOW, SCRIPT_TOOL, atLeast, bashEdits, chipLabel, createsFreshFiles, drawScript, dropRunning, scriptChip, lineCount, drawMath, drawsHyperlinks, drawsToolPictures, editNotes, fileRoot, hasShellOutput, holdsImage, instanceKey, isPlan, isReadOnlyCall, isUnfinished, leftToEngine, markerRoom, mirrored, noteTip, pasteLang, pathsToProbe, planBlock, drawsOwnFill, planRoom, toolPathsToProbe, remember, rememberCall, renderBashEdits, renderBlocks, renderDiffCard, renderDiffOutput, diffOutput, resultText, renderExpandedCall, renderFailure, renderPlan, renderPlanHead, renderReply, renderShellResult, renderToolGroup, renderToolText, renderToolRow, renderTurnDuration, swapTurnLine, renderUserPrompt, promptSource, replyRoom, replyStyleFor, scriptLines, takesClickableMarks, takesEditorLinks, takesHttpLinks, takesMonoText, watchCalls, withoutBashEdits } from './render'
 import type { SetupStep } from './help'
-import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, PROSE_STYLE_HINT, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
+import { ESSENTIAL_STEPS, HINT, ISSUE_HINT, KEY_POINT_HINT, NARROW_PANE, PROSE_STYLE_HINT, narrowHint, SETUP_DONE, SETUP_ESSENTIALS_DONE, SETUP_MORE, SETUP_PANE_KEYS, SETUP_PANE_OPENED, ORCA_IMAGES_OFF, THEME_PREVIEW, findSetup, helpText, languageShowcase, rtlShowcaseText, setupParts, setupSteps, setupText, showcaseText } from './help'
 import type { PictureDraw, Pasted, SentPictures } from './paste'
 import { DROP_DIR, IMAGE_TAG, MAX_USED_DROPS, PICK_SCRIPT, PNG_BASE64_LIMIT, freshDrops, pairDrops, pickedOf, picturesFor, pngDimensions, renderPasteBand, renderSentPicture, renderZoom, sameTags, surfaceOf, tagsOf, viewerLine, withPictures, withoutTag } from './paste'
 import { PRESET_NAMES } from './presets'
+import { backdropOf, colorsOver, sceneOf, sceneSvg } from './backdrop'
 import { desktopLook } from './desktop'
 import { textRows } from './layout'
 import type { Style } from './theme'
-import { RANDOM_THEMES, pickTheme, resolveStyle } from './theme'
+import { isDarkLook, isLookFile, lookFile } from './system-look'
+import { RANDOM_THEMES, pickLightTheme, pickTheme, resolveStyle } from './theme'
+import type { ApiMessage, GroupThinking, NormMessage, ThinkingIndex, ThinkingStyle, ThinkingToggle } from './thinking'
+import { EMPTY_THINKING_INDEX, buildThinkingIndex, groupUuidOf, renderThinkingList, thinkingForGroup, thinkingTextKey } from './thinking'
 import { DEFAULT_COLUMNS, DESKTOP_ROOM, MIN_COLUMNS } from './layout'
 import type { Terminal } from './rtl'
 import { ROW_MARK_TEXT, TERMINALS, hasRtl, opensLatin } from './rtl'
@@ -33,15 +39,21 @@ const takesHint = (origin: PromptOrigin): boolean => HINTED_ORIGINS.some(kind =>
 
 const drawsWhereAsked = async ($: EngineInterface, origin: PromptOrigin, drawn: RenderSurface[]): Promise<boolean> => {
   const all = await $.session.surfaces()
+  if (!all.length) return drawn.some(s => s !== 'terminal')
   const asked = all.filter(s => (s === 'terminal') === (origin.kind === 'composer'))
-  return !all.length || (asked.length ? asked : all).some(s => drawn.includes(s))
+  return (asked.length ? asked : all).some(s => drawn.includes(s))
 }
 
 const LATEX_HINT = 'This terminal typesets LaTeX math: a formula in $$…$$ on lines of its own, or in a ```math block, renders as an image (KaTeX syntax). Inline $…$ does not render, so write inline math as plain text or Unicode.'
 
+const runsInOrca = (program?: string | null, term?: string | null): boolean => program === 'Orca' && !/kitty|alacritty/.test(term ?? '')
+
+const inOrcaTeam = async ($: EngineInterface, program?: string): Promise<boolean> => !program && ((await $.env.get('TMUX')) ?? '').includes('orca-claude-agent-teams')
+
 const detectTerminal = async ($: EngineInterface): Promise<Terminal | null> => {
   const program = await $.env.get('TERM_PROGRAM')
   const term = await $.env.get('TERM')
+  if (runsInOrca(program, term) || (await inOrcaTeam($, program))) return 'orca'
   if ((await $.env.get('KITTY_WINDOW_ID')) || term === 'xterm-kitty') return 'kitty'
   if (program === 'Apple_Terminal') return 'apple-terminal'
   if (program === 'WarpTerminal') return 'warp'
@@ -85,8 +97,199 @@ const pasteTick = atom({ plugin: 'prismantis', key: 'pasteTick' } as const, 0)
 const sentPictures = atom({ plugin: 'prismantis', key: 'sentPictures' } as const, [] as SentPictures[])
 const awaiting = atom({ plugin: 'prismantis', key: 'awaiting' } as const, [] as { key: string; at: number }[])
 const blink = atom({ plugin: 'prismantis', key: 'blink' } as const, false)
+const thinkingRev = atom({ plugin: 'prismantis', key: 'thinkingRev' } as const, 0)
 const BLINK_MS = 500
 const HELD_TURNS = 2
+const MAX_THINKING_DURATIONS = 500
+const THINKING_MESSAGES_LIMIT = 2000
+
+type ThinkingStore = {
+  index: ThinkingIndex
+  loaded: boolean
+  busy: boolean
+  queued: boolean
+  epoch: number
+  seenGroups: Set<string>
+  seenAssistants: Set<string>
+  checkedIds: Set<string>
+  durations: Map<string, number>
+}
+
+const newThinkingStore = (): ThinkingStore => ({
+  index: EMPTY_THINKING_INDEX,
+  loaded: false,
+  busy: false,
+  queued: false,
+  epoch: 0,
+  seenGroups: new Set(),
+  seenAssistants: new Set(),
+  checkedIds: new Set(),
+  durations: new Map(),
+})
+
+const resetThinkingStore = (store: ThinkingStore, clearDurations = false) => {
+  store.epoch++
+  store.index = EMPTY_THINKING_INDEX
+  store.loaded = false
+  store.seenGroups.clear()
+  store.seenAssistants.clear()
+  store.checkedIds.clear()
+  if (clearDurations) store.durations.clear()
+}
+
+const recordThinkingDuration = (store: ThinkingStore, text: string, durationMs: number) => {
+  const key = thinkingTextKey(text)
+  if (!key || durationMs <= 0) return
+  store.durations.delete(key)
+  store.durations.set(key, durationMs)
+  if (store.durations.size > MAX_THINKING_DURATIONS) store.durations.delete(store.durations.keys().next().value!)
+}
+
+const bumpThinking = ($: EngineInterface) => {
+  $.clock.after(0, () => void persist($, () => update($, thinkingRev, n => n + 1)).catch(() => undefined))
+}
+
+const scheduleThinkingRefresh = ($: EngineInterface, store: ThinkingStore) => {
+  if (store.busy) {
+    store.queued = true
+    return
+  }
+  store.busy = true
+  store.queued = false
+  $.clock.after(0, () => void refreshThinking($, store).catch(() => { store.busy = false }))
+}
+
+const readNormMessages = ($: EngineInterface): Promise<NormMessage[] | null> =>
+  ($.session.messages as (args?: Record<string, unknown>) => Promise<unknown>)({ last: THINKING_MESSAGES_LIMIT })
+    .catch(() => $.session.messages())
+    .then(rows => (Array.isArray(rows) ? (rows as NormMessage[]) : null), () => null)
+
+const readApiMessages = ($: EngineInterface): Promise<ApiMessage[] | null> =>
+  $.session.messages({ as: 'api' }).then(rows => (Array.isArray(rows) ? (rows as ApiMessage[]) : null), () => null)
+
+const refreshThinking = async ($: EngineInterface, store: ThinkingStore) => {
+  const epoch = store.epoch
+  const [normList, apiList] = await Promise.all([readNormMessages($), readApiMessages($)])
+  if (epoch !== store.epoch) {
+    store.busy = false
+    if (store.queued) scheduleThinkingRefresh($, store)
+    return
+  }
+  if (!normList || !apiList) {
+    store.busy = false
+    store.checkedIds.clear()
+    if (store.queued) scheduleThinkingRefresh($, store)
+    return
+  }
+  store.index = buildThinkingIndex(normList, apiList)
+  store.loaded = true
+  store.busy = false
+  await persist($, () => update($, thinkingRev, n => n + 1)).catch(() => undefined)
+  if (store.queued) scheduleThinkingRefresh($, store)
+}
+
+const thinkingToggle = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, open: readonly string[], faces: boolean): ThinkingToggle => (id, folded, label, face) => {
+  const toggled = open.includes(id)
+  const onPress = () => update($, unfolded, ids => (toggled ? ids.filter(x => x !== id) : [...ids, id].slice(-500)))
+  if (!faces) {
+    return (
+      <el.Box key={`${id}.box`} flexDirection="column">
+        {face}
+        <el.Button key={id} plain label={folded ? 'expand' : 'collapse'} onPress={onPress} />
+      </el.Box>
+    )
+  }
+  return <el.Button key={id} plain label={label} onPress={onPress}>{face}</el.Button>
+}
+
+const noteSeenUuid = ($: EngineInterface, seen: Set<string>, store: ThinkingStore, uuid: string) => {
+  if (!uuid || seen.has(uuid)) return
+  seen.add(uuid)
+  if (seen.size > 2000) seen.delete(seen.keys().next().value!)
+  if (store.loaded && store.index.byUuid.has(uuid)) bumpThinking($)
+}
+
+const groupThinking = async ($: EngineInterface, e: RenderInput<'ToolGroup'>, style: Style, store: ThinkingStore): Promise<GroupThinking> => {
+  if (style.thinkingStyle === 'native') return { before: [], after: [] }
+  await read($, thinkingRev)
+  const startUuid = groupUuidOf(e.requestId)
+  const callIds = e.props.calls.map(call => call.tool_use_id).filter((id): id is string => typeof id === 'string')
+  noteSeenUuid($, store.seenGroups, store, startUuid)
+  const missing = !store.loaded || (startUuid ? !store.index.byUuid.has(startUuid) : callIds.some(id => !store.index.byToolId.has(id)))
+  const checkKey = `${e.requestId}:${callIds.length}`
+  if (missing && !store.checkedIds.has(checkKey)) {
+    store.checkedIds.add(checkKey)
+    if (store.checkedIds.size > 500) store.checkedIds.delete(store.checkedIds.keys().next().value!)
+    scheduleThinkingRefresh($, store)
+  }
+  return thinkingForGroup(store.index, e.requestId, callIds, store.seenAssistants, store.seenGroups, store.durations)
+}
+
+type LiveThinkingBlock = { start: number; text: string }
+
+const flushLiveThinking = async ($: EngineInterface, live: Map<number, LiveThinkingBlock>, store: ThinkingStore): Promise<number> => {
+  const now = await $.clock.now()
+  for (const block of live.values()) recordThinkingDuration(store, block.text, now - block.start)
+  live.clear()
+  return now
+}
+
+type ThinkingStepTracker = { live: Map<number, LiveThinkingBlock>; stepStart: number; activeIndex: number | null; hadThinking: boolean }
+
+const trackThinkingChunk = async ($: EngineInterface, tracker: ThinkingStepTracker, chunk: { kind: string; index?: number; text?: string }, store: ThinkingStore) => {
+  if (chunk.kind === 'thinking' && typeof chunk.index === 'number' && typeof chunk.text === 'string') {
+    if (tracker.activeIndex !== null && tracker.activeIndex !== chunk.index && tracker.live.size > 0) {
+      tracker.stepStart = await flushLiveThinking($, tracker.live, store)
+    }
+    const existing = tracker.live.get(chunk.index)
+    if (existing) existing.text += chunk.text
+    else tracker.live.set(chunk.index, { start: tracker.stepStart, text: chunk.text })
+    tracker.activeIndex = chunk.index
+    tracker.hadThinking = true
+    return
+  }
+  if (tracker.live.size > 0 && chunk.kind !== 'engine') {
+    tracker.stepStart = await flushLiveThinking($, tracker.live, store)
+    tracker.activeIndex = null
+  }
+}
+
+const finishThinkingStep = async ($: EngineInterface, tracker: ThinkingStepTracker, store: ThinkingStore) => {
+  if (tracker.live.size > 0) await flushLiveThinking($, tracker.live, store)
+  if (!tracker.hadThinking) return
+  store.checkedIds.clear()
+  scheduleThinkingRefresh($, store)
+}
+
+const wrapGroupThinking = async (
+  $: EngineInterface,
+  el: ReturnType<EngineInterface['ui']['resolve']>,
+  style: Style,
+  thoughts: GroupThinking,
+  marks: boolean,
+  columns: number,
+  inner?: RenderElement,
+): Promise<RenderElement> => {
+  const open = await read($, unfolded)
+  const toggle = thinkingToggle($, el, open, marks)
+  const before = renderThinkingList(el, thoughts.before, style.thinkingStyle, open, toggle, columns)
+  if (!inner) return before.length === 1 ? before[0]! : <el.Box flexDirection="column">{before}</el.Box>
+  const after = renderThinkingList(el, thoughts.after, style.thinkingStyle, open, toggle, columns)
+  return (
+    <el.Box flexDirection="column">
+      {before}
+      {inner}
+      {after}
+    </el.Box>
+  )
+}
+
+const noteGroupCalls = (calls: RenderInput<'ToolGroup'>['props']['calls'], quiet: boolean, noteCommand: (id: string | undefined, tool: string, input: unknown) => void) => {
+  for (const call of calls) {
+    noteCommand(call.tool_use_id, call.tool, call.input)
+    if (quiet && call.tool_use_id && isReadOnlyCall(call.tool, call.input)) rememberCall(readOnlyCalls, call.tool_use_id)
+  }
+}
 type Blinker = { timer?: ReturnType<EngineInterface['clock']['every']>; tools: number; ready: Set<string>; held: Map<string, number> }
 const stopBlink = (blinker: Blinker) => {
   blinker.timer?.cancel()
@@ -130,7 +333,7 @@ const markRead = async ($: EngineInterface, asked: string[], blinker: Blinker) =
   await keepBlinking($, blinker)
 }
 
-const groupRunning = (props: { isActive: boolean; calls: readonly { isRunning: boolean }[] }): boolean => props.isActive && props.calls.some(c => c.isRunning)
+const groupRunning = (props: { isActive: boolean; calls: readonly Parameters<typeof isUnfinished>[0][] }): boolean => props.isActive && props.calls.some(isUnfinished)
 
 const keepBlinking = async ($: EngineInterface, blinker: Blinker) => {
   const waiting = (await read($, awaiting)).length > 0 || blinker.tools > 0
@@ -155,6 +358,8 @@ const persist = ($: EngineInterface, write: () => Promise<unknown>): Promise<voi
     attempt(WRITE_TRIES, WRITE_RETRY_MS)
   })
 
+const DRAW_TOGETHER_MS = 1000
+
 const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
   const ref = { plugin: 'prismantis', key: 'drawn', id } as const
   const { value } = await $.state.get(ref)
@@ -166,12 +371,19 @@ const firstDrawn = async ($: EngineInterface, id: string): Promise<number> => {
 
 type Typeset = Exclude<Formula, { error: true }> & { tex: string }
 
-const showsImages = async ($: EngineInterface): Promise<boolean> => {
-  if (await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) return true
+type ImageSupport = boolean | 'fullscreen'
+
+const showsImages = async ($: EngineInterface): Promise<ImageSupport> => {
+  const forced = await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')
+  if (forced && !/^(0|false|no|off)$/i.test(forced)) return true
   if (await $.env.get('TMUX')) return false
   const terminal = await detectTerminal($)
+  if (terminal === 'iterm') return atLeast(await $.env.get('TERM_PROGRAM_VERSION'), 3, 5) && 'fullscreen'
   return terminal === 'kitty' || terminal === 'ghostty'
 }
+
+const orcaNote = async ($: EngineInterface): Promise<string> =>
+  (await detectTerminal($)) === 'orca' && (await $.env.get('ORCA_IMAGE_PROTOCOL')) === 'kitty' && (await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')) == null ? ORCA_IMAGES_OFF : ''
 
 type Latex = { command: string; dir: string }
 type LatexSession = { style: Style; color: string; pending: Set<string>; wanted: Set<string>; batch: string[]; engine?: Promise<Latex | null>; ready?: Latex | null; stopped?: boolean; queue: Promise<void> }
@@ -258,12 +470,12 @@ const typesetLater = async ($: EngineInterface, latex: LatexSession, texs: strin
   for (const tex of texs) latex.pending.delete(formulaKey(color, tex))
 }
 
-const mathOfBlocks = async ($: EngineInterface, latex: LatexSession, surface: string, blocks: Block[]): Promise<Map<number, Typeset>> => {
+const mathOfBlocks = async ($: EngineInterface, latex: LatexSession, probes: Probes, drawing: Drawing, blocks: Block[]): Promise<Map<number, Typeset>> => {
   const maths = [...blocks.entries()].flatMap(([i, block]) => {
     const tex = mathOf(block)
     return tex === null ? [] : [{ i, tex, key: formulaKey(latex.color, tex) }]
   })
-  if (surface !== 'terminal' || maths.length === 0) return new Map()
+  if (maths.length === 0 || !(await imagesOn($, probes, drawing))) return new Map()
   void latexEngine($, latex)
   if (!latex.ready) return new Map()
   for (const { key } of maths) latex.wanted.add(key)
@@ -293,23 +505,19 @@ type Picture = { png: string; width: number; height: number; alt: string }
 const pictureOf = async ($: EngineInterface, src: string, home: string): Promise<Omit<Picture, 'alt'> | null> => {
   const file = imageFile(src, home)
   if (!file) return null
-  const stat = 'path' in file ? await $.fs.stat(file.path).catch(() => null) : null
-  if ('path' in file && (stat?.kind !== 'file' || stat.size > MAX_IMAGE_BYTES)) return null
-  const png = 'png' in file ? file.png : await $.fs.read(file.path, { as: 'bytes' }).then(r => r.base64, () => '')
+  const png = 'png' in file ? file.png : (await $.fs.read(file.path, { as: 'bytes' })).base64
   const size = png ? pngSize(png) : null
   return size && size.width > 0 && size.height > 0 && fitsImage(png) ? { png, ...size } : null
 }
 
 const loaded = new Map<string, { picture: Promise<Omit<Picture, 'alt'> | null>; bytes: number }>()
 
-const loadPicture = ($: EngineInterface, src: string, home: string) => remember(loaded, src, () => {
-  const entry = { picture: pictureOf($, src, home), bytes: 0 }
-  void entry.picture.then(picture => {
-    entry.bytes = src.length + (picture ? (picture.png.length * 3) / 4 : 0)
-    for (const old of oldestOver(loaded, (_, e) => e.bytes)) loaded.delete(old)
-  })
-  return entry
-}, Infinity).picture
+const pictureKey = async ($: EngineInterface, src: string, home: string): Promise<string | null> => {
+  const file = imageFile(src, home)
+  if (!file || !('path' in file)) return file ? src : null
+  const stat = await $.fs.stat(file.path).catch(() => null)
+  return stat?.kind === 'file' && stat.size <= MAX_IMAGE_BYTES ? `${src}\n${stat.mtimeMs}:${stat.size}` : null
+}
 
 const avatars = new Map<string, Promise<Avatar | undefined>>()
 
@@ -329,14 +537,45 @@ const userAvatarOf = ($: EngineInterface, setting: string, home: string): Promis
   return path ? avatarFile($, path) : Promise.resolve(undefined)
 }
 
-const imagesOn = async ($: EngineInterface, probes: Probes, surface: RenderSurface): Promise<boolean> => surface === 'terminal' && (await (probes.images ??= showsImages($).catch(() => false)))
+const loadPicture = async ($: EngineInterface, src: string, home: string) => {
+  const key = await pictureKey($, src, home)
+  if (!key) return null
+  return remember(loaded, key, () => {
+    const entry = {
+      picture: pictureOf($, src, home).catch(() => {
+        loaded.delete(key)
+        return null
+      }),
+      bytes: 0,
+    }
+    void entry.picture.then(picture => {
+      entry.bytes = key.length + (picture ? (picture.png.length * 3) / 4 : 0)
+      for (const old of oldestOver(loaded, (_, e) => e.bytes)) loaded.delete(old)
+    })
+    return entry
+  }, Infinity).picture
+}
 
-const picturesOf = async ($: EngineInterface, style: Style, probes: Probes, surface: RenderSurface, blocks: Block[]): Promise<Map<number, Picture>> => {
+type Drawing = { surface: RenderSurface; viewport?: { isFullscreen?: boolean } }
+
+const imagesOn = async ($: EngineInterface, probes: Probes, { surface, viewport }: Drawing): Promise<boolean> => {
+  if (surface !== 'terminal') return false
+  const support = await (probes.images ??= showsImages($).catch(() => false))
+  return support === 'fullscreen' ? viewport?.isFullscreen !== false : support
+}
+
+const hostPictures = async ($: EngineInterface, probes: Probes, reach: LinkReach, e: RenderInput<'ToolGroup'>, next: () => Promise<RenderElement>): Promise<RenderElement | undefined> => {
+  if (!reach.pictures || e.props.isActive || e.viewport?.isFullscreen !== true || !e.props.calls.some(call => holdsImage(call.output)) || !(await imagesOn($, probes, e))) return undefined
+  const drawn = await next()
+  return drawn.type === 'engine' ? drawn : undefined
+}
+
+const picturesOf = async ($: EngineInterface, style: Style, probes: Probes, drawing: Drawing, blocks: Block[]): Promise<Map<number, Picture>> => {
   const images = [...blocks.entries()].flatMap(([i, block]) => {
     const image = imageOf(block)
     return image ? [{ i, ...image }] : []
   })
-  if (images.length === 0 || !(await imagesOn($, probes, surface))) return new Map()
+  if (images.length === 0 || !(await imagesOn($, probes, drawing))) return new Map()
   await locate($, style)
   const found = await Promise.all(images.map(async ({ i, alt, src }) => {
     const picture = await loadPicture($, src, style.home)
@@ -360,17 +599,22 @@ const locateOnce = ($: EngineInterface, style: Style): Promise<void> => {
   return asked
 }
 
+const WEZTERM_SERVER = /wezterm-mux-server(\.exe)?$/i
+
 const htmlBackend = async ($: EngineInterface): Promise<ClipboardBackend | null> => {
-  if (await $.env.get('SSH_CONNECTION') || await $.env.get('SSH_TTY')) return null
+  if (await overSsh($) || WEZTERM_SERVER.test(await $.env.get('WEZTERM_EXECUTABLE') ?? '')) return null
   if (await $.env.get('OS') === 'Windows_NT') return 'windows'
   const helper = await $.fs.stat('/usr/bin/osascript').catch(() => null)
   if (helper?.kind === 'file') return 'macos'
   return await $.env.get('WAYLAND_DISPLAY') || await $.env.get('DISPLAY') ? 'linux' : null
 }
 
-type LinkReach = { http: boolean; editor: boolean; marks: boolean; monoText: boolean; files: string | null; paths: boolean; hyperlinks: boolean }
+const inDesktopApp = async ($: EngineInterface): Promise<boolean> =>
+  await $.env.get('CLAUDE_CODE_ENTRYPOINT') === 'claude-desktop' && await $.env.get('__CFBundleIdentifier') === 'com.anthropic.claudefordesktop'
 
-type Probes = { terminal?: Promise<Terminal | null>; multiplexed?: Promise<boolean>; htmlCopy?: Promise<ClipboardBackend | null>; links?: Promise<LinkReach>; images?: Promise<boolean>; board?: Promise<Board | null> }
+type LinkReach = { pictures: boolean; http: boolean; editor: boolean; opensApps: boolean; marks: boolean; monoText: boolean; files: string | null; paths: boolean; hyperlinks: boolean; root?: string }
+
+type Probes = { terminal?: Promise<Terminal | null>; multiplexed?: Promise<boolean>; freshFiles?: Promise<boolean>; htmlCopy?: Promise<ClipboardBackend | null>; inDesktopApp?: Promise<boolean>; links?: Promise<LinkReach>; images?: Promise<ImageSupport>; board?: Promise<Board | null> }
 
 const terminalEnv = async ($: EngineInterface): Promise<TerminalEnv> => ({
   FORCE_HYPERLINK: await $.env.get('FORCE_HYPERLINK'),
@@ -391,16 +635,22 @@ const fileRootOf = async ($: EngineInterface): Promise<string> => {
   return fileRoot(linuxTerminal ? undefined : distro)
 }
 
+const appLinks = ({ editor, opensApps }: LinkReach, isFullscreen?: boolean): Pick<Style, 'editorLinks' | 'obsidianLinks'> => ({ editorLinks: editor && (opensApps || isFullscreen === true), obsidianLinks: editor && opensApps && isFullscreen === false })
+
 const readLinkReach = async ($: EngineInterface, style: Style): Promise<LinkReach> => {
   const base = await $.session.version().then(v => v.base, () => undefined)
   const http = takesHttpLinks(base)
   if (http) await locate($, style)
   const files = http && !(await overSsh($).catch(() => true)) ? await fileRootOf($).catch(() => 'file://') : null
   const hyperlinks = drawsHyperlinks(await terminalEnv($).catch(() => ({})))
-  return { http, editor: takesEditorLinks(base), marks: takesClickableMarks(base), monoText: takesMonoText(base), files, paths: files !== null && hyperlinks, hyperlinks }
+  const opensApps = (await detectTerminal($).catch(() => null)) !== 'orca'
+  return { pictures: drawsToolPictures(base), http, editor: takesEditorLinks(base), opensApps, marks: takesClickableMarks(base), monoText: takesMonoText(base), files, paths: files !== null && hyperlinks, hyperlinks }
 }
 
-const linkReach = ($: EngineInterface, probes: Probes, style: Style): Promise<LinkReach> => (probes.links ??= readLinkReach($, style))
+const linkReach = async ($: EngineInterface, probes: Probes, style: Style): Promise<LinkReach> => {
+  const reach = await (probes.links ??= readLinkReach($, style))
+  return style.namedFileLinks ? { ...reach, root: await $.session.root().catch(() => '') } : reach
+}
 
 type PathChecks = { asked: Set<string>; batch: string[]; list?: readonly string[]; found: ReadonlySet<string> }
 
@@ -496,9 +746,12 @@ const probe = async ($: EngineInterface, style: Style, probes: Probes): Promise<
   probes.terminal ??= applyRtl($, style)
   const terminal = await probes.terminal
   probes.htmlCopy ??= htmlBackend($)
+  probes.inDesktopApp ??= inDesktopApp($).catch(() => false)
   probes.multiplexed ??= multiplexed($).catch(() => false)
+  if (style.diagramOpen) style.diagramOpen = await (probes.freshFiles ??= $.session.version().then(v => createsFreshFiles(v.base), () => false))
   const { htmlCopy, smallDot } = style
   style.htmlCopy = await probes.htmlCopy
+  style.desktopCopy = style.htmlCopy === 'macos' && await probes.inDesktopApp ? 'macos' : null
   style.smallDot = await probes.multiplexed
   if (style.htmlCopy !== htmlCopy || style.smallDot !== smallDot) $.ui.invalidate('ui.render')
   return terminal
@@ -517,7 +770,7 @@ const richCommand = (style: Style, backend: ClipboardBackend, content: string, r
   ? imageCommand(backend, content, artColors(style), systemRoot, hues)
   : clipboardCommand(backend, rich(), content, systemRoot)
 
-const offers = (style: Style, rich?: (() => string) | 'png'): boolean => !rich || (rich === 'png' ? drawsImages(style.htmlCopy) : !!style.htmlCopy)
+const offers = (style: Style, rich?: (() => string) | 'png' | 'open'): boolean => !rich || (rich === 'png' ? drawsImages(style.htmlCopy) : rich === 'open' ? style.diagramOpen && opensPages(style.htmlCopy) : !!style.htmlCopy)
 
 const folder = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, open?: string[], faces = false, startOpen = false): Fold => (id, hidden, key, look) => {
   if (!open) return null
@@ -540,20 +793,63 @@ const lastCopy = (run: () => Promise<string>): Promise<string | null> => {
   return done
 }
 
+const appCopy = (style: Style, surface: RenderSurface): ClipboardBackend | null => (surface === 'desktop' ? style.desktopCopy : null)
+
+const readClipboardCount = async ($: EngineInterface): Promise<string | null> => {
+  const result = await $.process.run(CLIPBOARD_COUNT.argv, { stdin: CLIPBOARD_COUNT.stdin, timeoutMs: 5000 }).catch(() => null)
+  return result?.exitCode === 0 ? result.stdout.trim() || null : null
+}
+
+const clipboardMismatch = async ($: EngineInterface, text: string, surface: RenderSurface): Promise<string | null> => {
+  const before = await readClipboardCount($)
+  const isCopied = before !== null && (await $.ui.copy({ text, surface })).isCopied
+  const after = isCopied ? await readClipboardCount($) : null
+  if (after === null) return 'macOS clipboard helper failed'
+  return after === before ? 'this window uses another clipboard' : null
+}
+
+const copyRich = async ($: EngineInterface, backend: ClipboardBackend, content: string, surface: RenderSurface, build: (systemRoot?: string) => HelperCommand): Promise<string | null> =>
+  (surface === 'terminal' ? null : await clipboardMismatch($, content, surface)) ?? runHelper($, backend, build)
+
 const copyNow = async ($: EngineInterface, style: Style, content: string, surface: RenderSurface, rich?: (() => string) | 'png', hues?: Hues): Promise<string> => {
   const backend = style.htmlCopy
-  const failure = rich && backend ? await runHelper($, backend, richCommand(style, backend, content, rich, hues)) : undefined
+  const failure = rich && backend ? await copyRich($, backend, content, surface, richCommand(style, backend, content, rich, hues)) : undefined
   if (failure === null) return rich === 'png' ? 'Copied as image' : 'Copied formatted table'
   const result = await $.ui.copy({ text: content, surface })
   if (!result.isCopied) return `Copy failed: ${result.reason}`
   return failure ? `Copied as plain text (${failure})` : 'Copied'
 }
 
-const copyButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style) => (text: string | (() => string), key: string, label = '⧉ copy', rich?: (() => string) | 'png', hues?: () => Hues) => {
-  const copied = (surface: RenderSurface) => lastCopy(() => copyNow($, style, typeof text === 'function' ? text() : text, surface, rich, hues?.()))
+const runOpener = async ($: EngineInterface, path: string): Promise<string | null> => {
+  const { exitCode, stderr } = await $.process.run(['/usr/bin/open', path])
+  return exitCode === 0 ? null : stderr.trim() || `open exited ${exitCode}`
+}
+
+const opens = { queue: Promise.resolve() as Promise<unknown> }
+
+const openInTurn = (run: () => Promise<string>): Promise<string> => {
+  const done = opens.queue.then(run)
+  opens.queue = done.catch(() => null)
+  return done
+}
+
+const openNow = async ($: EngineInterface, page: string): Promise<string> => {
+  if (!page) return 'Diagram failed to render'
+  const tmp = ((await $.env.get('TMPDIR')) ?? '/tmp').replace(/[\\/]+$/, '')
+  const path = `${tmp}/prismantis-diagram-${instanceKey(page)}.html`
+  await $.fs.remove(path).catch(() => undefined)
+  const { isSet } = await $.fs.write(path, page, { ifVersion: 0 })
+  if (!isSet) return `Open failed: ${path} is in use`
+  const failure = await runOpener($, path)
+  return failure === null ? 'Opened diagram' : `Open failed: ${failure}`
+}
+
+const copyButton = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style) => (text: string | (() => string), key: string, label = '⧉ copy', rich?: (() => string) | 'png' | 'open', hues?: () => Hues) => {
+  const content = () => (typeof text === 'function' ? text() : text)
+  const copied = (surface: RenderSurface) => (rich === 'open' ? openInTurn(() => openNow($, content())) : lastCopy(() => copyNow($, style, content(), surface, rich, hues?.())))
   if (!style.copyButtons || !offers(style, rich)) return null
   const onPress = async (press: { surface: RenderSurface }) => {
-    const said = await copied(press.surface).catch(() => 'Copy failed')
+    const said = await copied(press.surface).catch((error: Error) => (rich === 'open' ? `Open failed: ${error.message}` : 'Copy failed'))
     if (said) $.ui.toast(said)
   }
   const look = style.copyButtonStyle === 'dim' && !drawsOwnFill(style) ? { plain: true as const, dimColor: true } : { variant: 'primary' as const }
@@ -638,7 +934,17 @@ const withPromptCopy = ($: EngineInterface, el: ReturnType<EngineInterface['ui']
 
 const THEME_ARGS = [...PRESET_NAMES, 'random']
 
-type Picked = { theme: string; options: PluginOptions; latex: LatexSession }
+type Picked = { theme: string; light?: string; isLight: boolean; look?: Promise<string | undefined>; reads: number; options: PluginOptions; latex: LatexSession }
+
+const drawnTheme = (picked: Picked): string => (picked.isLight && picked.light) || picked.theme
+
+const lightNote = (picked: Picked): string => (picked.isLight ? ` It draws while macOS is dark. Now macOS is light and themeLight draws ${picked.light}.` : '')
+
+const currentTheme = (picked: Picked): string => {
+  const dark = picked.options.theme === 'random' ? `${picked.theme} (random)` : picked.theme
+  const keep = picked.options.theme === 'random' ? `\nkeep it: /prismantis theme ${picked.theme}` : ''
+  return picked.light ? `current: ${drawnTheme(picked)} (dark: ${dark}, light: ${picked.light})${keep}` : `current: ${dark}${keep}`
+}
 
 const expandedRow = (props: object): boolean => 'isExpanded' in props && props.isExpanded === true
 
@@ -655,14 +961,29 @@ const saveOption = ($: EngineInterface, key: SetupStep['key'], value: string): P
     (e: unknown) => `${e instanceof Error ? e.message : String(e)}. Set "${key}": "${value}" by hand in the ${$.plugin.name} options under pluginConfigs in ~/.claude/settings.json, then restart.`,
   )
 
+const paintsDesktop = (options: PluginOptions): boolean => {
+  const { desktopColors, backdrop } = resolveStyle(options)
+  return desktopColors === 'match' || backdrop !== 'off'
+}
+
+const DESKTOP_KEYS = ['desktopColors', 'backdrop'] as const
+
 const paintDesktop = async ($: EngineInterface, options: PluginOptions, name: string): Promise<boolean> => {
-  if (options.desktopColors !== 'match') return false
-  const look = desktopLook(name, resolveStyle({ ...options, theme: name }).theme)
-  try {
-    return (await $.theme.set({ colors: look.colors, overrideColorScheme: look.scheme })).isDrawn
-  } catch {
-    return false
+  if (!paintsDesktop(options)) return false
+  const style = resolveStyle({ ...options, theme: name })
+  const look = desktopLook(name, style.theme)
+  const matches = style.desktopColors === 'match'
+  const backdrop = backdropOf(style.backdrop, name, look)
+  const set = async (args: ThemeSetArgs) => {
+    try {
+      return (await $.theme.set({ ...args, overrideColorScheme: look.scheme })).isDrawn
+    } catch {
+      return undefined
+    }
   }
+  const drawn = backdrop && (await set({ backdrop, ...(matches ? { colors: colorsOver(style.backdrop, look) } : {}) }))
+  if (drawn !== undefined) return drawn
+  return matches ? ((await set({ colors: look.colors })) ?? false) : false
 }
 
 const clearDesktop = async ($: EngineInterface): Promise<void> => {
@@ -671,19 +992,44 @@ const clearDesktop = async ($: EngineInterface): Promise<void> => {
   } catch {}
 }
 
+const redrawTheme = async ($: EngineInterface, picked: Picked): Promise<void> => {
+  const style = picked.latex.style
+  const { theme, background } = resolveStyle({ ...picked.options, theme: drawnTheme(picked) })
+  style.theme = theme
+  style.background = background
+  picked.latex.color = ratexColor(theme.diagramText ?? theme.codeText ?? '#808080')
+  $.ui.invalidate('ui.render')
+  await paintDesktop($, picked.options, drawnTheme(picked))
+}
+
+const readLook = async ($: EngineInterface, picked: Picked): Promise<string | undefined> => {
+  const home = await $.env.get('HOME').catch(() => undefined)
+  const file = home ? lookFile(home) : undefined
+  const read = ++picked.reads
+  const isDark = file ? await $.fs.read(file).then(isDarkLook, () => undefined) : undefined
+  const isLight = isDark === false
+  if (read === picked.reads && isLight !== picked.isLight) {
+    picked.isLight = isLight
+    await redrawTheme($, picked)
+  }
+  return isDark === undefined ? undefined : file
+}
+
+const firstLook = ($: EngineInterface, picked: Picked): Promise<string | undefined> => picked.look ??= readLook($, picked).catch(() => undefined)
+
+const lookAgain = async ($: EngineInterface, picked: Picked): Promise<void> => {
+  if (picked.light && await firstLook($, picked)) await readLook($, picked).catch(() => undefined)
+}
+
 const setTheme = async ($: EngineInterface, picked: Picked, name: string): Promise<string> => {
   const deny = await saveOption($, 'theme', name)
   if (deny) return `Could not switch theme: ${deny}`
-  if (name !== 'random') await paintDesktop($, picked.options, name)
-  if (name !== 'random' || picked.options.theme !== 'random') return `Theme set to ${name}.`
+  if (name !== 'random' && !picked.isLight) await paintDesktop($, picked.options, name)
+  if (name !== 'random' || picked.options.theme !== 'random') return `Theme set to ${name}.${lightNote(picked)}`
   const others = RANDOM_THEMES.filter(t => t !== picked.theme)
   picked.theme = others[Math.floor(Math.random() * others.length)]!
-  const style = picked.latex.style
-  style.theme = resolveStyle({ ...picked.options, theme: picked.theme }).theme
-  picked.latex.color = ratexColor(style.theme.diagramText ?? style.theme.codeText ?? '#808080')
-  $.ui.invalidate('ui.render')
-  await paintDesktop($, picked.options, picked.theme)
-  return `Theme set to random: ${picked.theme} for now.\nkeep it: /prismantis theme ${picked.theme}`
+  await redrawTheme($, picked)
+  return `Theme set to random: ${picked.theme} for now.${lightNote(picked)}\nkeep it: /prismantis theme ${picked.theme}`
 }
 
 const saveSetupPick = async ($: EngineInterface, picked: Picked, step: SetupStep, value: string): Promise<string> =>
@@ -830,6 +1176,12 @@ const clockSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: St
 const promptSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, value: string, id: string, columns: number): RenderElement[] =>
   [value === 'off' ? <el.Text key={id} dimColor>{'> fix the failing test'}</el.Text> : <el.Box key={id}>{renderUserPrompt(el, style, 'fix the failing test', columns)}</el.Box>]
 
+const promptLinesSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, id: string, columns: number): RenderElement[] =>
+  [<el.Box key={id}>{renderUserPrompt(el, style.promptStyle === 'framed' ? style : { ...style, promptStyle: 'bubble' }, 'fix the failing test in parse.ts\nthen push', columns)}</el.Box>]
+
+const promptTimeSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, id: string, columns: number): RenderElement[] =>
+  [<el.Box key={id}>{renderUserPrompt(el, style.promptStyle === 'framed' ? style : { ...style, promptStyle: 'bubble' }, 'fix the failing test', columns, clockText(SETUP_SENT, SETUP_SENT, style.clock === '12h' ? '12h' : '24h'))}</el.Box>]
+
 const SETUP_REPLY = 'The failing test passes now: `retries` was read before the config loaded.'
 
 const replySample = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, id: string, columns: number): RenderElement[] => {
@@ -902,6 +1254,13 @@ const setupKeyboardPane = ($: EngineInterface, v: SetupView, focused: string, ra
   )
 }
 
+const thinkingSample = (el: ReturnType<EngineInterface['ui']['resolve']>, style: Style, value: string, id: string, columns: number): RenderElement[] => {
+  const pick = (value === 'summary' || value === 'full' || value === 'native' ? value : style.thinkingStyle) as ThinkingStyle
+  if (pick === 'native') return [<el.Box key={id}><el.Text dimColor>Thought for 4s (ctrl+o to expand)</el.Text></el.Box>]
+  const sample = { id: `${id}-sample`, text: 'Checking the retry budget before changing the backoff.\nThe 3rd attempt should stop at 800ms.', durationMs: 4000 }
+  return renderThinkingList(el, [sample], pick, [], (key, _folded, _label, face) => <el.Box key={key}>{face}</el.Box>, columns)
+}
+
 const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['resolve']>, base: Style, options: PluginOptions, found: NonNullable<ReturnType<typeof findSetup>>, columns: number): RenderElement[] => {
   const key = setupSteps(PRESET_NAMES)[found.at]!.key
   const md = (style: Style, text: string, id: string) => <el.Box key={id} flexDirection="column" rowGap={1}>{drawMarkdown($, el, style, parse(text, { numbers: style.highlightNumbers, paths: style.highlightPaths }), columns)}</el.Box>
@@ -910,15 +1269,18 @@ const drawSetup = ($: EngineInterface, el: ReturnType<EngineInterface['ui']['res
     promptStyle: (style, value, id) => promptSample(el, style, value, id, columns),
     promptSide: (style, value, id) => promptSample(el, style, value, id, columns),
     toolStyle: (style, _, id) => [md({ ...style, narration: style.toolStyle === 'tree-bold' }, 'Reading the config.', `${id}s`), <el.Box key={id}>{renderToolRow(el, style, { tool: 'Read', input: { file_path: 'src/config.ts' }, isRunning: false, isErrored: false, isInterrupted: false }, columns)}</el.Box>],
+    thinkingStyle: (style, value, id) => thinkingSample(el, style, value, id, columns),
     toolOutput: (style, value, id) => toolOutputSample(el, style, value, id, columns),
     diffStyle: (style, _, id) => diffSample(el, style, id, columns),
     shellEdits: (style, _, id) => shellEditsSample(el, style, id, columns),
     copyButtonStyle: (style, value, id) => copySample(el, style, value, id, columns),
     clock: (style, value, id) => clockSample(el, style, value, id, columns),
+    clockPosition: (style, _, id) => promptTimeSample(el, style, id, columns),
     replyStyle: (style, _, id) => replySample($, el, style, id, columns),
     bubbleLabels: chatSample,
     promptAlign: (style, value, id) => chatSample(style.promptStyle === 'framed' ? style : { ...style, promptStyle: 'bubble' }, value, id),
     promptWidth: (style, value, id) => chatSample(style.promptStyle === 'framed' ? style : { ...style, promptStyle: 'bubble' }, value, id),
+    promptTextAlign: (style, _, id) => promptLinesSample(el, style, id, columns),
     scriptStyle: (style, _, id) => [<el.Box key={id}>{scriptCard($, el, style, SCRIPT_SAMPLE, [], columns, false)}</el.Box>],
   }
   const sample = (style: Style, value: string, id: string): RenderElement[] => samples[key]?.(style, value, id) ?? []
@@ -1119,7 +1481,7 @@ const planRow = async ($: EngineInterface, e: RenderInput<'ToolResult'>, style: 
   const reach = await linkReach($, ctx.probes, style)
   const inner = parse(found.plan, { numbers: style.highlightNumbers, paths: style.highlightPaths })
   const drawn = await withFoundPaths($, ctx.pathChecks, ctx.surfaced(style, e, reach), inner)
-  const math = await mathOfBlocks($, ctx.latex, e.surface, inner)
+  const math = await mathOfBlocks($, ctx.latex, ctx.probes, e, inner)
   const body = drawMarkdown($, el, drawn, [planBlock(found.plan)], columnsOf(e.viewport, drawn), undefined, undefined, undefined, await read($, unfolded), { id: e.props.tool_use_id, press: reach.marks }, math)
   return <el.Box flexDirection="column" rowGap={1}>{renderPlanHead(el, drawn, found.filePath)}{body}</el.Box>
 }
@@ -1212,6 +1574,10 @@ const navBand = ($: EngineInterface, e: RenderInput<'AbovePrompt', 'terminal'>, 
   )
 }
 
+const rememberGroupExpanded = (calls: readonly { tool_use_id?: string }[], expandedCalls: Set<string>) => {
+  for (const call of calls) if (call.tool_use_id) rememberCall(expandedCalls, call.tool_use_id, 500)
+}
+
 export const register: Register = (on, options) => {
   pastes.items.clear()
   pastes.tags = []
@@ -1229,12 +1595,32 @@ export const register: Register = (on, options) => {
   let hintSession: { sent?: DiagramState } = {}
   let pane: number | undefined
   const latex: LatexSession = { style, color: ratexColor(style.theme.diagramText ?? style.theme.codeText ?? '#808080'), pending: new Set(), wanted: new Set(), batch: [], queue: Promise.resolve() }
-  const picked: Picked = { theme: firstTheme, options, latex }
+  const light = pickLightTheme(options.themeLight)
+  const picked: Picked = { theme: firstTheme, ...(light ? { light } : {}), isLight: false, reads: 0, options, latex }
   const probes: Probes = {}
   const pathChecks: PathChecks = { asked: new Set(), batch: [], found: new Set() }
+  const gate: Gate = { drawing: 0 }
+  if (light) {
+    on('ui.render', here, async ($, e, next) => {
+      await firstLook($, picked)
+      return next(e)
+    })
+    on('classic.SessionStart', async ($, e, next) => {
+      const started = await next(e)
+      const file = await firstLook($, picked)
+      return file ? { ...started, watchPaths: [...(started.watchPaths ?? []), file] } : started
+    })
+    on('classic.FileChanged', async ($, e, next) => {
+      if (isLookFile(e.file_path)) await lookAgain($, picked)
+      return next(e)
+    })
+  }
+  on('ui.render', { component: ['UserMessage', 'AssistantMessage', 'ToolGroup'], surface: 'terminal' }, ($, e, next) =>
+    e.viewport?.isFullscreen === false ? drawTogether(gate, open => void $.clock.after(DRAW_TOGETHER_MS, open), async () => next(e)) : next(e))
   const forSurface = (base: Style, { surface, viewport }: { surface: RenderSurface; viewport?: { isFullscreen?: boolean } }, links: LinkReach): Style => {
-    const drawn = surface === 'terminal' ? { ...base, hyperlinks: links.hyperlinks, ...(links.http || links.editor ? { httpLinks: links.http, editorLinks: links.editor, obsidianLinks: links.editor && viewport?.isFullscreen === false, fileLinks: links.files, pathLinks: links.paths } : {}) } : { ...base, hyperlinks: true, htmlCopy: null, nativeCode: true, gridFace: surface === 'desktop' || surface === 'vscode', monoFace: surface === 'desktop' && links.monoText, svgArt: surface === 'vscode' }
-    return (surface === 'mobile' || surface === 'vscode') && drawn.copyButtonStyle === 'hover' ? { ...drawn, copyButtonStyle: 'inline' } : drawn
+    const drawn = surface === 'terminal' ? { ...base, hyperlinks: links.hyperlinks, ...(links.http || links.editor ? { httpLinks: links.http, ...appLinks(links, viewport?.isFullscreen), fileLinks: links.files, pathLinks: links.paths, lineLinks: !links.opensApps } : {}) } : { ...base, hyperlinks: true, htmlCopy: appCopy(base, surface), diagramOpen: false, nativeCode: true, gridFace: surface === 'desktop' || surface === 'vscode', monoFace: surface === 'desktop' && links.monoText, svgArt: surface === 'vscode', svgFigures: surface === 'desktop' }
+    const rooted = links.root === undefined ? drawn : { ...drawn, cwd: links.root }
+    return (surface === 'mobile' || surface === 'vscode') && rooted.copyButtonStyle === 'hover' ? { ...rooted, copyButtonStyle: 'inline' } : rooted
   }
   const fullWidth = (text: string) => (style.reorder && hasRtl(text) ? { width: '100%' as const } : {})
 
@@ -1251,8 +1637,8 @@ export const register: Register = (on, options) => {
     shellCommands.set(id, command)
     if (shellCommands.size > 500) shellCommands.delete(shellCommands.keys().next().value!)
   }
+  const nav = newNav()
   if (style.messageNav && (!style.surfaces || style.surfaces.includes('terminal'))) {
-    const nav = newNav()
     const read = { busy: false }
     on('ui.render', { component: ['UserMessage', 'AssistantMessage', 'ToolUse', 'ToolGroup', 'ToolResult'], surface: 'terminal' }, async ($, e, next) => {
       const key = e.component === 'UserMessage' || e.component === 'AssistantMessage' ? textKey(e.props.text) : toolKey(e.component === 'ToolGroup' ? (e.props.calls[0]?.tool_use_id ?? e.requestId) : e.props.tool_use_id)
@@ -1265,20 +1651,26 @@ export const register: Register = (on, options) => {
   if (style.planStyle !== 'off') on('ui.render', { component: 'ToolResult', ...here }, async ($, e, next) => (await planRow($, e, style, { probes, latex, pathChecks, surfaced: forSurface })) ?? next(e))
   let firstEdit: string | undefined
   const runs: Runs = { watch: { running: new Set(), done: new Set(), dropped: new Set() }, blinker, checks: pathChecks, style }
+  const thinking = newThinkingStore()
   const toolRowsOn = options.toolRows !== false
   on('ui.render', { component: 'ToolGroup', ...here }, async ($, e, next) => {
-    watchRuns($, runs, e.props.calls.map(call => ({ ...call, isRunning: e.props.isActive && call.isRunning })))
+    if (e.props.calls.length > 0) watchRuns($, runs, e.props.calls.map(call => ({ ...call, isRunning: e.props.isActive && isUnfinished(call) })))
     if (!toolRowsOn) return next(e)
-    await locate($, style)
-    for (const call of e.props.calls) noteCommand(call.tool_use_id, call.tool, call.input)
-    if (quiet) for (const call of e.props.calls) if (call.tool_use_id && isReadOnlyCall(call.tool, call.input)) rememberCall(readOnlyCalls, call.tool_use_id)
     if (e.props.isExpanded) {
-      for (const call of e.props.calls) if (call.tool_use_id) rememberCall(expandedCalls, call.tool_use_id, 500)
+      rememberGroupExpanded(e.props.calls, expandedCalls)
       return next(e)
     }
-    const dotDark = await darkDot($, style, groupRunning(e.props))
-    const drawn = forSurface(style, e, await linkReach($, probes, style))
-    return renderToolGroup($.ui.resolve(e), { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, e.props.calls.map(call => call.input)))), dotDark }, e.props.calls, e.props.isActive, e.viewport?.columns)
+    const reach = await linkReach($, probes, style)
+    const thoughts = await groupThinking($, e, style, thinking)
+    const el = $.ui.resolve(e)
+    const drawn = forSurface(style, e, reach)
+    const columns = columnsOf(e.viewport, drawn)
+    const hasThoughts = thoughts.before.length > 0 || thoughts.after.length > 0
+    if (e.props.calls.length === 0) return hasThoughts ? wrapGroupThinking($, el, style, thoughts, reach.marks, columns) : next(e)
+    await locate($, style)
+    noteGroupCalls(e.props.calls, quiet, noteCommand)
+    const inner = renderToolGroup(el, { ...(await withFound($, pathChecks, drawn, toolPathsToProbe(drawn, e.props.calls.map(call => call.input)))), dotDark: await darkDot($, style, groupRunning(e.props)) }, e.props.calls, e.props.isActive, e.viewport?.columns, await hostPictures($, probes, reach, e, () => next(e)))
+    return hasThoughts ? wrapGroupThinking($, el, style, thoughts, reach.marks, columns, inner) : inner
   })
   on('ui.render', { component: 'ToolUse', ...here }, async ($, e, next) => {
     watchRuns($, runs, [e.props])
@@ -1324,13 +1716,22 @@ export const register: Register = (on, options) => {
     })
   }
 
+  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
+    const scene = e.props.plugin === $.plugin.name ? sceneOf(e.props.scene) : undefined
+    if (!scene || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
+    const { Svg } = $.ui.resolve(e)
+    const look = desktopLook(scene.name, resolveStyle({ ...options, theme: scene.name }).theme)
+    return <Svg source={sceneSvg(scene.kind, look)} alt="" />
+  })
+
   on('session.start', async ($, e, next) => {
     located.delete(style)
     await probe($, style, probes)
     void latexEngine($, latex)
     void boardOf($, probes).catch(() => null)
     const started = await next(e)
-    await paintDesktop($, options, picked.theme)
+    if (light) await firstLook($, picked)
+    await paintDesktop($, options, drawnTheme(picked))
     await $.command
       .register({ name: 'prismantis', description: 'Switch the prismantis theme, pick styles from samples, copy the last reply, or show the demo', argumentHint: '[theme [<name> | random] | setup [<step> [<pick>]] | copy [code] | demo]' })
       .catch(() => undefined)
@@ -1338,9 +1739,12 @@ export const register: Register = (on, options) => {
   })
 
   on('config.set', async ($, e, next) => {
-    if (!ownRow($.plugin.name, e.key, 'desktopColors')) return next(e)
+    const key = DESKTOP_KEYS.find(k => ownRow($.plugin.name, e.key, k))
+    if (!key) return next(e)
     const written = await next(e)
-    if ('value' in written && options.desktopColors === 'match' && written.value !== 'match') await clearDesktop($)
+    if (!('value' in written)) return written
+    const after = { ...options, [key]: written.value } as PluginOptions
+    if (paintsDesktop(options) && !paintsDesktop(after)) await clearDesktop($)
     return written
   })
 
@@ -1366,8 +1770,8 @@ export const register: Register = (on, options) => {
       await probe($, style, probes)
       return { text: rtlShowcaseText() }
     }
-    if (sub !== 'theme') return { text: helpText(PRESET_NAMES) }
-    if (!name) return { text: options.theme === 'random' ? `current: ${picked.theme} (random)\nkeep it: /prismantis theme ${picked.theme}` : `current: ${picked.theme}` }
+    if (sub !== 'theme') return { text: `${helpText(PRESET_NAMES)}${await orcaNote($).catch(() => '')}` }
+    if (!name) return { text: currentTheme(picked) }
     if (!THEME_ARGS.includes(name)) return { text: `Unknown theme "${name}". Themes: ${PRESET_NAMES.join(', ')}, random` }
     return { text: await setTheme($, picked, name) }
   })
@@ -1395,21 +1799,31 @@ export const register: Register = (on, options) => {
   })
   on('turn.step', async function* ($, e, next) {
     let asked = style.unreadPrompts && e.agentId === undefined ? [...blinker.ready] : undefined
+    const tracker: ThinkingStepTracker | null = toolRowsOn && style.thinkingStyle !== 'native' && e.agentId === undefined
+      ? { live: new Map<number, LiveThinkingBlock>(), stepStart: await $.clock.now(), activeIndex: null, hadThinking: false }
+      : null
     for await (const chunk of next(e)) {
       if (asked) await markRead($, asked, blinker)
       asked = undefined
+      if (tracker) await trackThinkingChunk($, tracker, chunk, thinking)
       yield chunk
     }
+    if (tracker) await finishThinkingStep($, tracker, thinking)
   })
 
   on('session.compact', async (_, e, next) => {
     const result = await next(e)
-    if (e.agentId === undefined && e.trigger !== 'precompute' && !('skip' in (result ?? {}))) hintSession = {}
+    if (e.agentId === undefined && e.trigger !== 'precompute' && !('skip' in (result ?? {}))) {
+      hintSession = {}
+      resetThinkingStore(thinking)
+    }
     return result
   })
 
   on('session.end', async (_, e, next) => {
     hintSession = {}
+    resetThinkingStore(thinking, true)
+    Object.assign(nav, { places: undefined, pending: undefined, anchor: undefined }, newNav())
     return next(e)
   })
 
@@ -1421,6 +1835,7 @@ export const register: Register = (on, options) => {
       await persist($, () => update($, sent, list => withRecord(list, { text: promptKey(e.text), at })))
     }
     if (style.sentImages === 'thumbnail') await keepPictures($, e).catch(() => undefined)
+    await lookAgain($, picked)
     await probe($, style, probes)
     if (!takesHint(e.origin) || (style.surfaces && !(await drawsWhereAsked($, e.origin, style.surfaces)))) return next(e)
     if (style.diagramHints) void latexEngine($, latex)
@@ -1488,7 +1903,7 @@ export const register: Register = (on, options) => {
       landing = land
       if (land) landSetupFocus($, land)
     }
-    const base = { ...forSurface(style, e, await linkReach($, probes, style)), copyButtons: false, pathLinks: false, images: await imagesOn($, probes, e.surface) }
+    const base = { ...forSurface(style, e, await linkReach($, probes, style)), copyButtons: false, pathLinks: false, images: await imagesOn($, probes, e) }
     const view: SetupView = { el: $.ui.resolve(e), base, options, at, step, current: currentOf(step), columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows, pick: value => void pickInPane($, picked, at, value).catch(() => undefined), go: to => void goSetupStep($, to, currentOf) }
     return setupKeyboardPane($, view, await read($, setupFocus), picked.theme)
   })
@@ -1502,7 +1917,7 @@ export const register: Register = (on, options) => {
     const found = e.props.command === 'prismantis' ? findSetup(PRESET_NAMES, e.props.text) : undefined
     if (found) {
       const el = $.ui.resolve(e)
-      const base = { ...forSurface(style, e, await linkReach($, probes, style)), copyButtons: false, pathLinks: false, images: await imagesOn($, probes, e.surface) }
+      const base = { ...forSurface(style, e, await linkReach($, probes, style)), copyButtons: false, pathLinks: false, images: await imagesOn($, probes, e) }
       return <el.Box flexDirection="column" rowGap={1}>{drawSetup($, el, base, options, found, columnsOf(e.viewport, base))}</el.Box>
     }
     const blocks = parseCached(e.props.text)
@@ -1510,10 +1925,10 @@ export const register: Register = (on, options) => {
     const el = $.ui.resolve(e)
     const { Box } = el
     const reach = await linkReach($, probes, style)
-    const math = await mathOfBlocks($, latex, e.surface, blocks)
-    const pictures = await picturesOf($, style, probes, e.surface, blocks)
+    const math = await mathOfBlocks($, latex, probes, e, blocks)
+    const pictures = await picturesOf($, style, probes, e, blocks)
     const open = await read($, unfolded)
-    const surfaceStyle = { ...(await withFoundPaths($, pathChecks, forSurface(style, e, reach), blocks)), images: await imagesOn($, probes, e.surface) }
+    const surfaceStyle = { ...(await withFoundPaths($, pathChecks, forSurface(style, e, reach), blocks)), images: await imagesOn($, probes, e) }
     return <Box flexDirection="column" rowGap={1} {...fullWidth(e.props.text)}>{drawMarkdown($, el, surfaceStyle, blocks, columnsOf(e.viewport, surfaceStyle), math, pictures, undefined, open, { id: e.requestId, press: reach.marks })}</Box>
   })
 
@@ -1539,13 +1954,14 @@ export const register: Register = (on, options) => {
       )
     }
     await locateOnce($, style)
-    const avatar = style.userAvatar && (await imagesOn($, probes, e.surface)) ? await remember(avatars, `user:${style.userAvatar}`, () => userAvatarOf($, style.userAvatar, style.home), 10) : undefined
-    const found = style.sentImages === 'thumbnail' && 'Image' in el && (await imagesOn($, probes, e.surface)) ? picturesFor(await read($, sentPictures), e.props.text) : undefined
+    const avatar = style.userAvatar && (await imagesOn($, probes, e)) ? await remember(avatars, `user:${style.userAvatar}`, () => userAvatarOf($, style.userAvatar, style.home), 10) : undefined
+    const found = style.sentImages === 'thumbnail' && 'Image' in el && (await imagesOn($, probes, e)) ? picturesFor(await read($, sentPictures), e.props.text) : undefined
     const pictures: PictureDraw | undefined = found?.size ? (tag, key) => (found.has(tag) && 'Image' in el ? renderSentPicture(el, el.Image, found.get(tag)!, key, item => void zoomPaste($, item)) : null) : undefined
     return withPromptCopy($, el, drawn, e.props.text, e.requestId, renderUserPrompt(el, drawn, e.props.text, columns, time, paste, avatar, pictures))
   })
 
   on('ui.render', { component: 'AssistantMessage', ...here }, async ($, e, next) => {
+    if (toolRowsOn && style.thinkingStyle !== 'native') noteSeenUuid($, thinking.seenAssistants, thinking, e.requestId)
     if (e.surface === 'terminal' && e.viewport?.columns) pane = e.viewport.columns
     const blocks = parseCached(e.props.text)
     if (blocks.length === 0) return next(e)
@@ -1553,16 +1969,16 @@ export const register: Register = (on, options) => {
     const el = $.ui.resolve(e)
     const narration = style.toolStyle === 'tree-bold' && blocks.length === 1 && blocks[0]!.kind === 'paragraph'
     const reach = await linkReach($, probes, style)
-    const math = await mathOfBlocks($, latex, e.surface, blocks)
-    const pictures = await picturesOf($, style, probes, e.surface, blocks)
-    const surfaceStyle = { ...(await withFoundPaths($, pathChecks, forSurface(style, e, reach), blocks)), images: await imagesOn($, probes, e.surface) }
+    const math = await mathOfBlocks($, latex, probes, e, blocks)
+    const pictures = await picturesOf($, style, probes, e, blocks)
+    const surfaceStyle = { ...(await withFoundPaths($, pathChecks, forSurface(style, e, reach), blocks)), images: await imagesOn($, probes, e) }
     const open = await read($, unfolded)
     const reply = blocks.length > 1 || hasRtl(e.props.text) ? e.props.text : undefined
     const corner = reply !== undefined && markerRoom(surfaceStyle) > 0
     const columns = columnsOf(e.viewport, surfaceStyle)
     const framed = replyStyleFor(surfaceStyle, e.props.text)
     const drawn = drawMarkdown($, el, narration ? { ...framed, narration } : framed, blocks, columns - replyRoom(framed), math, pictures, reply, open, { id: e.requestId, press: reach.marks })
-    const avatar = e.props.isFirstOfReply === true && (await imagesOn($, probes, e.surface)) ? await remember(avatars, style.cwd, () => avatarOf($, style.cwd), 10) : undefined
+    const avatar = e.props.isFirstOfReply === true && (await imagesOn($, probes, e)) ? await remember(avatars, style.cwd, () => avatarOf($, style.cwd), 10) : undefined
     return renderReply(el, framed, drawn, e.props.isFirstOfReply === true, columns, corner, avatar)
   })
 

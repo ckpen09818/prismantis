@@ -2,6 +2,7 @@ import type { BenchTable } from './bench-table'
 import type { PluginOptions, RenderSurface } from 'claude-code'
 
 import type { ClipboardBackend } from './clipboard'
+import type { Backdrop } from './backdrop'
 import type { DesktopColors } from './desktop'
 import type { PresetName } from './presets'
 import { PRESET_BACKGROUNDS, PRESET_NAMES, PRESETS, SYNTAX } from './presets'
@@ -18,6 +19,7 @@ import type { StatusMatrix } from './status'
 import type { Shape, Terminal } from './rtl'
 import { TERMINALS } from './rtl'
 import type { TestMatrix } from './test-report'
+import type { ThinkingStyle } from './thinking'
 
 const TOKENS = [
   'accent', 'heading', 'strong', 'emphasis', 'inlineCode', 'codeText', 'codeCommand', 'codeFlag', 'codeString', 'codeComment', 'codeFill', 'codeBorder',
@@ -36,6 +38,7 @@ export type Style = {
   ownColors?: readonly string[]
   background?: string
   desktopColors: DesktopColors
+  backdrop: Backdrop
   headingStyle: 'bold' | 'underline' | 'uppercase' | 'banner'
   tableStyle: 'box' | 'rules' | 'grid' | 'minimal'
   tableLayout: 'classic' | 'auto' | 'compact' | 'stacked'
@@ -58,12 +61,15 @@ export type Style = {
   sentImages: 'thumbnail' | 'text'
   promptAlign: 'right' | 'left'
   promptWidth: 'fit' | 'full'
+  promptTextAlign: 'left' | 'right'
   replyStyle: 'auto' | 'bubble' | 'solid' | 'framed' | 'off'
   bubbleLabels: 'large' | 'small' | 'off'
   clock: Clock
   userAvatar: string
+  clockPosition: 'inside' | 'below'
   toolStyle: 'chat' | 'tree-dim' | 'tree-bold' | 'classic'
   toolOutput: 'full' | 'quiet' | 'rows'
+  thinkingStyle: ThinkingStyle
   runningDot: 'ring' | 'blink'
   dotDark?: boolean
   unreadPrompts: boolean
@@ -79,6 +85,7 @@ export type Style = {
   planStyle: 'off' | 'bare' | 'card'
   scriptStyle: 'frame' | 'rail' | 'bar' | 'chip'
   pieStyle: 'round' | 'bars'
+  flowStyle: 'boxes' | 'cards' | 'outline'
   imageRows: number
   highlightNumbers: boolean
   surfaces?: RenderSurface[]
@@ -94,12 +101,15 @@ export type Style = {
   textCopyButtons: boolean
   sectionCopyButtons: boolean
   promptCopyButtons: boolean
+  diagramOpen: boolean
   htmlCopy: ClipboardBackend | null
+  desktopCopy: ClipboardBackend | null
   images: boolean
   nativeCode?: boolean
   gridFace?: boolean
   monoFace?: boolean
   svgArt?: boolean
+  svgFigures?: boolean
   smallDot?: boolean
   httpLinks: boolean
   editorLinks: boolean
@@ -108,6 +118,7 @@ export type Style = {
   namedFileLinks: boolean
   fileLinks: string | null
   pathLinks: boolean
+  lineLinks?: boolean
   hyperlinks: boolean
   found?: ReadonlySet<string>
   diagramHints: boolean
@@ -145,6 +156,9 @@ export const pickTheme = (value: unknown, random = Math.random): string => {
   return (PRESET_NAMES as readonly unknown[]).includes(name) ? String(name) : 'catppuccin-mocha'
 }
 
+export const pickLightTheme = (value: unknown): string | undefined =>
+  (PRESET_NAMES as readonly unknown[]).includes(value) ? String(value) : undefined
+
 const slackTeamsOf = (value: unknown): ReadonlyMap<string, string> =>
   new Map(typeof value !== 'string' ? [] : value.split(',').flatMap(pair => {
     const m = /^\s*([a-z0-9-]+(?:\.enterprise)?\.slack\.com)\s*=\s*([ET][A-Z0-9]{8,})\s*$/.exec(pair)
@@ -166,6 +180,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     ownColors: Object.keys(fromFields),
     ...(PRESET_BACKGROUNDS[preset] ? { background: PRESET_BACKGROUNDS[preset] } : {}),
     desktopColors: pick(options.desktopColors, ['off', 'match'] as const, 'off'),
+    backdrop: pick(options.backdrop, ['off', 'still', 'grid', 'glow'] as const, 'off'),
     headingStyle: pick(options.headingStyle, ['bold', 'underline', 'uppercase', 'banner'] as const, 'banner'),
     tableStyle: pick(options.tableStyle, ['box', 'rules', 'grid', 'minimal'] as const, 'box'),
     tableLayout: pick(options.tableLayout, ['classic', 'auto', 'compact', 'stacked'] as const, 'classic'),
@@ -188,12 +203,15 @@ export const resolveStyle = (options: PluginOptions): Style => {
     sentImages: pick(options.sentImages, ['thumbnail', 'text'] as const, 'thumbnail'),
     promptAlign: pick(options.promptAlign, ['right', 'left'] as const, 'right'),
     promptWidth: pick(options.promptWidth, ['fit', 'full'] as const, 'fit'),
+    promptTextAlign: pick(options.promptTextAlign, ['left', 'right'] as const, 'left'),
     replyStyle: pick(options.replyStyle, ['auto', 'bubble', 'solid', 'framed', 'off'] as const, 'auto'),
     bubbleLabels: pick(options.bubbleLabels, ['large', 'small', 'off'] as const, 'large'),
     clock: pick(options.clock, ['off', '24h', '12h'] as const, 'off'),
     userAvatar: typeof options.userAvatar === 'string' ? options.userAvatar.trim() : '',
+    clockPosition: pick(options.clockPosition, ['inside', 'below'] as const, 'inside'),
     toolStyle: pick(options.toolStyle, ['chat', 'tree-dim', 'tree-bold', 'classic'] as const, 'chat'),
     toolOutput: pick(options.toolOutput, ['full', 'quiet', 'rows'] as const, 'full'),
+    thinkingStyle: pick(options.thinkingStyle, ['native', 'summary', 'full'] as const, 'native'),
     runningDot: pick(options.runningDot, ['ring', 'blink'] as const, 'ring'),
     unreadPrompts: options.unreadPrompts === true,
     messageNav: options.messageNav === true,
@@ -203,6 +221,7 @@ export const resolveStyle = (options: PluginOptions): Style => {
     planStyle: pick(options.planStyle, ['off', 'bare', 'card'] as const, 'off'),
     scriptStyle: pick(options.scriptStyle, ['frame', 'rail', 'bar', 'chip'] as const, 'frame'),
     pieStyle: pick(options.pieStyle, ['round', 'bars'] as const, 'round'),
+    flowStyle: pick(options.flowStyle, ['boxes', 'cards', 'outline'] as const, 'boxes'),
     imageRows: { small: 20, medium: 40, large: 60 }[pick(options.imageSize, ['small', 'medium', 'large'] as const, 'small')],
     highlightNumbers: options.highlightNumbers !== false,
     surfaces: surfacesOf(options.surfaces),
@@ -218,7 +237,9 @@ export const resolveStyle = (options: PluginOptions): Style => {
     textCopyButtons: options.textCopyButtons !== false,
     sectionCopyButtons: options.sectionCopyButtons === true,
     promptCopyButtons: options.promptCopyButtons === true,
+    diagramOpen: options.diagramOpen === true,
     htmlCopy: null,
+    desktopCopy: null,
     images: false,
     httpLinks: false,
     editorLinks: false,

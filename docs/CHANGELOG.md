@@ -13,6 +13,96 @@ All notable changes to this project are documented here. The format follows [Kee
 - With `bubbleLabels: off`, the `promptSide: left` time and the avatar rows go with the labels; `small` shrinks the left-side `⬤ You` and the agent name's dot too. Claude's bubble keeps the theme accent unless `replyBorderColor` is set.
 - New option `sentImages`: `thumbnail` (the default) draws an image you pasted as a picture in your sent prompt, with a `⤢` button that opens it large in the zoom pane, Esc closes it; `text` keeps the `[Image #N]` tag. The picture comes from the preview you saw before sending, or from the image Claude Code attached when there was none, so it also works over ssh. It needs a terminal that draws images and a PNG of at most 2 MB; anything else stays text.
 
+## [0.58.0] - 2026-12-23
+
+A theme plugin for [Orca](https://github.com/stablyai/orca), replies that draw right in Orca's terminal, and flowcharts as cards in the desktop app.
+
+### Added
+
+- An Orca plugin with 19 themes, 13 dark and 6 light. Each one colors Orca's app, chat view, code editor and terminal, so the window matches the reply. It holds colors only and asks for no access. See [the Orca plugin](https://github.com/NahumLitvin/prismantis/blob/main/orca/README.md) ([#771](https://github.com/NahumLitvin/prismantis/pull/771)).
+- `flowStyle`, `boxes` by default: in the Claude Code desktop app, `cards` and `outline` draw a flowchart that is one straight line of steps as a list in panels, one per `subgraph`. The rows are text you can select, and they wrap to the window. It has a step in `/prismantis setup` ([#770](https://github.com/NahumLitvin/prismantis/pull/770)).
+- Orca's terminal is known by name. Hebrew and Arabic read right to left there, also in Agent Teams panes, pictures follow Orca's Inline Images setting, and `/prismantis` says when Claude Code started without them. Over SSH, where the name may not arrive, set `rtl` to `orca` ([#766](https://github.com/NahumLitvin/prismantis/pull/766), [#767](https://github.com/NahumLitvin/prismantis/pull/767)).
+- In Orca, a path with a line, plain or in a code span, opens Orca's editor at that line and column. Links that Orca cannot open show their address ([#766](https://github.com/NahumLitvin/prismantis/pull/766), [#767](https://github.com/NahumLitvin/prismantis/pull/767)).
+
+### Fixed
+
+- The `messageNav` arrows work again after `/clear` ([#768](https://github.com/NahumLitvin/prismantis/pull/768)).
+- A state diagram puts a transition label on a row of its own, not over the box border ([#768](https://github.com/NahumLitvin/prismantis/pull/768)).
+- The large dot after `You` is no longer cut at the right edge, and the dot in the setup and demo text no longer covers the next letter ([#768](https://github.com/NahumLitvin/prismantis/pull/768)).
+- Numbers and English in a Hebrew table line up under their header, a Hebrew prompt with `promptStyle` set to `wide` sits on the right, and Arabic decimals read in order ([#766](https://github.com/NahumLitvin/prismantis/pull/766), [#768](https://github.com/NahumLitvin/prismantis/pull/768)).
+- A command that waits for permission says `Running 1 command`, not `Ran 1 command` ([#768](https://github.com/NahumLitvin/prismantis/pull/768)).
+- `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=0` no longer turns pictures on ([#766](https://github.com/NahumLitvin/prismantis/pull/766)).
+
+## [0.57.0] - 2026-12-22
+
+A second theme for light mode, a button that opens a diagram in your browser, and the prompt time under its bubble. All three are off until you turn them on.
+
+### Added
+
+- `themeLight`, `off` by default: names a second theme to draw while macOS is in light mode, with `theme` for dark mode. A running session switches by itself, replies already on screen included. On a computer with managed settings, or with a Team or Enterprise account, it follows when you send a prompt. While it is set, prismantis reads macOS's preferences file. Thanks @leeuweriq ([#756](https://github.com/NahumLitvin/prismantis/pull/756), [#761](https://github.com/NahumLitvin/prismantis/pull/761)).
+- `diagramOpen`, `false` by default: puts a `⤢ open` button on mermaid diagrams, also on ones too wide to draw, that opens the whole diagram as a page in your browser, with full labels and a `save svg` link. It works in a local macOS terminal on Claude Code 2.1.333 or later. A press writes the page to `$TMPDIR` and runs `/usr/bin/open`. Thanks @1nto5 ([#760](https://github.com/NahumLitvin/prismantis/pull/760), [#762](https://github.com/NahumLitvin/prismantis/pull/762)).
+- `clockPosition`, `inside` by default: `below` draws the send time under a `bubble` or `framed` prompt, so your text gets the whole bubble. It needs `clock`, and has a step in `/prismantis setup`. Thanks @OscarTernevid ([#755](https://github.com/NahumLitvin/prismantis/pull/755)).
+
+### Fixed
+
+- In a narrow window the copy buttons over a table or diagram move to a second line and no longer cover it ([#762](https://github.com/NahumLitvin/prismantis/pull/762)).
+- `/prismantis random` changes the theme's background along with its other colors ([#756](https://github.com/NahumLitvin/prismantis/pull/756)).
+
+## [0.56.2] - 2026-12-22
+
+Picture thumbnails in tool rows, a session note that stays on in Codex, and OpenCode charts that fit beside the sidebar.
+
+### Fixed
+
+- Pictures Claude reads, and screenshots a tool returns, show as thumbnails under the finished tool row again, and a click enlarges one. This works in fullscreen Ghostty, kitty and iTerm2 on Claude Code 2.1.353 or later ([#757](https://github.com/NahumLitvin/prismantis/pull/757)).
+- With `toolOutput` set to `quiet`, a shell command that returns a picture no longer prints its raw bytes ([#757](https://github.com/NahumLitvin/prismantis/pull/757)).
+- In Codex, an update no longer turns off the session note, unless it changes the Codex plugin itself. Codex asks you to trust the hook one more time after this update, and `codex exec` sends no note until you do. The install is about 200 KB instead of the whole repo ([#753](https://github.com/NahumLitvin/prismantis/pull/753)).
+- The Codex session note names the mermaid syntax Codex draws, so fewer diagrams print as source ([#753](https://github.com/NahumLitvin/prismantis/pull/753)).
+- In OpenCode, a chart fits the reply column instead of being cut off by the session sidebar, and draws again when you resize the terminal or open or close the sidebar. One that cannot fit shows its source until there is room ([#752](https://github.com/NahumLitvin/prismantis/pull/752)).
+- The OpenCode README says how to update. Adding a new version keeps the old one, and OpenCode goes on using the old one ([#752](https://github.com/NahumLitvin/prismantis/pull/752)).
+
+## [0.56.1] - 2026-12-22
+
+Flowcharts with node ids in any script.
+
+### Fixed
+
+- A flowchart whose node ids are not Latin letters, such as `开始 --> 结束`, draws its boxes and arrows instead of blank space. Thai, Hebrew, Korean, Cyrillic and accented ids do too, also in `style`, `class`, `classDef` and `subgraph` lines ([#749](https://github.com/NahumLitvin/prismantis/pull/749)).
+- A diagram with nothing to draw shows its source under `diagram failed to render` ([#749](https://github.com/NahumLitvin/prismantis/pull/749)).
+
+## [0.56.0] - 2026-12-22
+
+A backdrop for the desktop app, thinking in tool rows, images in iTerm2, a new light theme, and desktop tables that wrap.
+
+### Added
+
+- `backdrop`, `off` by default: draws a backdrop behind the conversation in the desktop and mobile apps. `still` is a gradient in the theme's colors, `grid` a faint grid that moves slowly, and `glow` two soft lights that drift. Motion stops when the system asks for reduced motion. It has a step in `/prismantis setup` ([#740](https://github.com/NahumLitvin/prismantis/pull/740)).
+- `thinkingStyle`, `native` by default: `summary` draws each thought folded into a tool row as one dimmed `∴ <first sentence> · Thought for Ns` line that opens on a click, and `full` draws the whole thought. It needs `toolRows`, and has a step in `/prismantis setup`. Thanks @Nanako0129 ([#735](https://github.com/NahumLitvin/prismantis/pull/735)).
+- Images in iTerm2 3.5 or later in fullscreen: a Markdown image on a line of its own draws as a picture, as in kitty and Ghostty, and so does LaTeX math when `latex` is on. Round pie charts stay text there. Thanks @AndrePersson ([#733](https://github.com/NahumLitvin/prismantis/pull/733)).
+- `bailu-light`, a light theme: dark ink on warm rice paper with a vermilion accent. Thanks @hllqkb ([#701](https://github.com/NahumLitvin/prismantis/pull/701)).
+- `promptTextAlign`, `left` by default: `right` lines up each line of a `bubble` or `framed` prompt on its right edge. It has a step in `/prismantis setup`. Thanks @hllqkb ([#703](https://github.com/NahumLitvin/prismantis/pull/703)).
+
+### Changed
+
+- Bars in an `xychart-beta` chart end in eighths of a row, so 96 and 100 no longer draw at the same height. Bars below zero and ASCII charts keep half steps. Thanks @minh-ht for the report and the worked example ([#743](https://github.com/NahumLitvin/prismantis/pull/743)).
+- In the desktop app a figure draws as one picture in the theme's colors, at one text size for all figures. A figure wider than the reply shrinks to fit ([#693](https://github.com/NahumLitvin/prismantis/pull/693)).
+- A bare link ends at the first Chinese, Japanese or Korean character that follows a word, so `https://example.com/x看看` opens `/x`. A character right after `/`, `=` or `#` stays in the link, as in `https://zh.wikipedia.org/wiki/臺灣`. A mixed part such as `/wiki/ABC公司` needs `<address>` or a named link. Thanks @yebei199 for the report and the analysis ([#742](https://github.com/NahumLitvin/prismantis/pull/742)).
+- With `namedFileLinks` on, a link to a file under the session's folder draws as its name alone, like one under your home folder. Thanks @tomerbr1 ([#724](https://github.com/NahumLitvin/prismantis/pull/724)).
+
+### Fixed
+
+- In the desktop app, a table cell, paragraph or list item made of short Chinese, Japanese or Korean pieces or several `code` pieces wraps instead of running past the edge. Thanks @YuHanChen04, @inphic and @mariaalexissales for the reports ([#741](https://github.com/NahumLitvin/prismantis/pull/741)).
+- A turn with only thinking shows Claude Code's `Thought for Ns` row instead of an empty `●`. Thanks @Nanako0129 ([#735](https://github.com/NahumLitvin/prismantis/pull/735)).
+- Links in uppercase and underlined headings and in every table header are clickable again. Thanks @tomerbr1 for the report ([#737](https://github.com/NahumLitvin/prismantis/pull/737)).
+- On Windows Terminal and iTerm, a Hebrew or Arabic reply no longer shows its direction marks as `<U+200F>` and `<U+200E>` tags. Thanks @tomerbr1 ([#726](https://github.com/NahumLitvin/prismantis/pull/726), [#727](https://github.com/NahumLitvin/prismantis/pull/727)).
+- A flowchart or sequence diagram with Thai labels, joined emoji like `👨‍👩‍👧` or rare CJK letters draws closed boxes and straight lines. Thanks @SL33PiNg ([#730](https://github.com/NahumLitvin/prismantis/pull/730)).
+- With `proseStyle: shaped`, the words inside a file path no longer take the name color. Thanks @Boring206 ([#728](https://github.com/NahumLitvin/prismantis/pull/728)).
+- A local image draws once its file appears, and draws again when the file changes, with no `/reload`. Thanks @AndrePersson ([#734](https://github.com/NahumLitvin/prismantis/pull/734)).
+- With `surfaces: terminal`, prompts carry no drawing hints for the desktop app when none is attached. Thanks @aav-sg for the report ([#738](https://github.com/NahumLitvin/prismantis/pull/738)).
+- A WezTerm multiplexer pane hides the `html` and `png` copy buttons, which wrote to the remote machine's clipboard. `md` and `art` stay. Thanks @guillaumejay for the report ([#739](https://github.com/NahumLitvin/prismantis/pull/739)).
+- Resuming a long session outside fullscreen leaves 1 extra copy of its end in the scrollback, down from as many as 10: messages that draw at the same time now appear together. The troubleshooting page says why 1 stays and how fullscreen avoids it. Thanks @Nanako0129 and @EnDriash for the reports ([#745](https://github.com/NahumLitvin/prismantis/pull/745)).
+- On older Claude Code versions such as 2.1.287, a reply with a link that has characters outside ASCII is drawn by prismantis again. The link is encoded for the click and looks the same ([#746](https://github.com/NahumLitvin/prismantis/pull/746)).
+
 ## [0.55.1] - 2026-12-14
 
 Tree-style tool rows stay inside the window.

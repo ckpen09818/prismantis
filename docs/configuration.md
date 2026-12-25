@@ -4,7 +4,7 @@
 
 ## Guided setup
 
-Run `/prismantis setup` to pick a theme and the five styles that change every session (prompts, replies, tables, code blocks and tool output) from drawn samples, and `/prismantis demo` for a tour of the main features. `/prismantis setup more` goes on through the other 19 styles, from diffs and headings to tables of test results. In a terminal, setup opens a pane: the arrows or Tab move through the styles of a step with a preview of the one in focus, Enter saves it and shows the next step. Where the session has no terminal, as in the desktop app, it walks the same steps in the transcript.
+Run `/prismantis setup` to pick a theme and the five styles that change every session (prompts, replies, tables, code blocks and tool output) from drawn samples, and `/prismantis demo` for a tour of the main features. `/prismantis setup more` goes on through the other styles, from diffs and headings to tables of test results. In a terminal, setup opens a pane: the arrows or Tab move through the styles of a step with a preview of the one in focus, Enter saves it and shows the next step. Where the session has no terminal, as in the desktop app, it walks the same steps in the transcript.
 
 ## Configure
 
@@ -33,7 +33,9 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `enabled` | `true`, `false` | `true` |
 | `surfaces` | `all`, or a comma-separated list of `terminal`, `desktop`, `vscode`, `mobile` (like `terminal,vscode`); the rest use Claude Code's own renderer | `all` |
 | `theme` | see [Themes](appearance.md#themes), or `random` for a new dark color preset each time the mod loads | `catppuccin-mocha` |
+| `themeLight` | any theme: drawn while macOS is in light mode, with `theme` for dark mode (see [Follow light and dark](appearance.md#follow-light-and-dark)); `off` (the default, `theme` draws in both) | `off` |
 | `desktopColors` | `match` (the Claude Code desktop app takes the theme's colors, light mode for a light theme; Claude Code 2.1.324+, see [Full app themes for Claude Code desktop](appearance.md#full-app-themes-for-claude-code-desktop)), `off` (the default, the app keeps its own look) | `off` |
+| `backdrop` | `off` (the default), `still` (a gradient in the theme's colors), `grid` (a faint grid that moves slowly), `glow` (two soft lights that drift); what the desktop and mobile apps draw behind the conversation, Claude Code 2.1.325+, see [A backdrop for the desktop app](appearance.md#a-backdrop-for-the-desktop-app) | `off` |
 | `tableStyle` | `box`, `rules`, `grid`, `minimal` | `box` |
 | `tableLayout` | `classic` (today's look, the default), `auto` (stack to cards when the longest words do not fit), `compact` (columns at their longest word), `stacked` (always cards) | `classic` |
 | `statusMatrix` | `color` (status cells in theme colors), `summary` (adds a count line under the table), `group` (also reorders rows by status with a heavy rule), `off` (the default) | `off` |
@@ -55,9 +57,11 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `sentImages` | `thumbnail` (a pasted image shows as a picture in your sent prompt, with a `⤢` button that opens it large in a pane; Esc closes it), `text` (the `[Image #N]` tag as Claude Code draws it). Pictures need a terminal that draws images and a PNG of at most 2 MB | `thumbnail` |
 | `promptAlign` | `right`, `left` (the side of a `bubble` or `framed` prompt; other styles ignore it) | `right` |
 | `promptWidth` | `fit`, `full` (`full` draws a `bubble` or `framed` prompt across the whole width, keeping its fill, frame and label; other styles ignore it) | `fit` |
+| `promptTextAlign` | `left`, `right` (`right` lines up each line of a `bubble` or `framed` prompt on its right edge; right-to-left prompts always do; other styles ignore it) | `left` |
 | `replyStyle` | `auto` (`bubble` while `promptStyle` is `bubble`, else `off`), `bubble`, `solid`, `framed`, `off` | `auto` |
 | `bubbleLabels` | `large` (`⬤`), `small` (`●`), `off` (no labels) | `large` |
 | `clock` | `off`, `24h`, `12h` | `off` |
+| `clockPosition` | `inside`, `below` (`below` draws the time under a `bubble` or `framed` prompt instead of before its text; needs `clock` on; other styles ignore it) | `inside` |
 | `headingStyle` | `banner`, `bold`, `underline`, `uppercase` | `banner` |
 | `highlightNumbers` | `true`, `false` | `true` |
 | `highlightPaths` | `true`, `false` | `true` |
@@ -66,6 +70,7 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `folds` | `closed` (long blocks start folded to their first lines), `open` (they start whole, with `show less`) | `closed` |
 | `toolRows` | `true`, `false` | `true` |
 | `toolStyle` | `chat`, `tree-dim`, `tree-bold`, `classic` | `chat` |
+| `thinkingStyle` | `native` (leave thinking rows to Claude Code), `summary` (one dimmed italic `∴ <first sentence> · Thought for Ns` line per thinking block, expanding on click), `full` (expanded thinking text, collapsing on click); needs `toolRows` | `native` |
 | `toolOutput` | `full`, `quiet`, `rows` | `full` |
 | `runningDot` | `ring` (a still `◌`), `blink` (`●` on and off every half second) | `ring` |
 | `unreadPrompts` | `true` (a prompt stays grey and blinks until the model starts on it), `false` | `false` |
@@ -75,20 +80,22 @@ Options sit under `options`, keyed by the plugin's install name. Project setting
 | `textCopyButtons` | `true`, `false` | `true` |
 | `sectionCopyButtons` | `true`, `false` | `false` |
 | `promptCopyButtons` | `true`, `false` | `false` |
+| `diagramOpen` | `true` (on macOS with Claude Code 2.1.333+, a `⤢ open` button on mermaid diagrams opens them in the browser, see [Diagrams](diagrams.md#open-a-diagram-in-the-browser)), `false` | `false` |
 | `diagramHints` | `true`, `false` | `true` |
 | `diagramHintsWhen` | `every` (each prompt), `once` (static hints first and after compaction or `/clear`, pane and LaTeX hints when they change) | `every` |
 | `issueHint` | `true`, `false` | `true` |
 | `keyPointHint` | `true` (each prompt carries a model-only note asking for each reply's key points in bold), `false` | `false` |
-| `rtl` | `auto`, a terminal (`warp`, `kitty`, `apple-terminal`, `iterm`, `ghostty`, `wezterm`, `vscode`, `alacritty`, `windows-terminal`, `gnome`, `konsole`), `off` | `auto` |
+| `rtl` | `auto`, a terminal (`warp`, `kitty`, `apple-terminal`, `iterm`, `ghostty`, `wezterm`, `vscode`, `alacritty`, `windows-terminal`, `gnome`, `konsole`, `orca`), `off` | `auto` |
 | `mermaid` | `true`, `false` | `true` |
 | `mermaidAscii` | `true`, `false` | `false` |
 | `codeStyle` | `plain` (no frame), `framed` (a rounded box), `filled` (a background, or the box in a theme with no colors), `card` (a rounded box on a background) | `plain` |
 | `planStyle` | `off` (Claude Code's own plain plan), `bare` (an approved plan drawn like a reply, with a `copy plan` button), `card` (the same in a rounded frame); see [Plans](tool-output.md#plans) | `off` |
 | `pieStyle` | `round` (a circle with a legend), `bars` (one bar per slice) | `round` |
-| `imageSize` | `small` (20 rows), `medium` (40 rows), `large` (60 rows): the tallest a Markdown image draws in kitty and Ghostty, never wider than the terminal | `small` |
+| `flowStyle` | `boxes` (boxes and arrows in text), `cards` (a tinted panel per group with a row per step), `outline` (the panels with no tint); how a flowchart of three or more steps in one straight line draws in the desktop app, see [Flowcharts as cards](diagrams.md#flowcharts-as-cards-in-the-desktop-app) | `boxes` |
+| `imageSize` | `small` (20 rows), `medium` (40 rows), `large` (60 rows): the tallest a Markdown image draws in kitty, Ghostty, Orca and iTerm2 3.5 or later in fullscreen, never wider than the terminal | `small` |
 | `latex` | `true`, `false` | `false` |
 | `slackTeams` | `host=id` pairs separated by commas, such as `acme.slack.com=T0123456789` or `acme.enterprise.slack.com=E0123456789`; a click on a message link to one of these hosts opens the Slack app, see [Links](appearance.md) | empty |
-| `namedFileLinks` | `true`, `false`; a `file://` link to a file under your home folder draws as its name alone and still opens on click, see [Links](appearance.md) | `false` |
+| `namedFileLinks` | `true`, `false`; a `file://` link to a file under your home or project folder draws as its name alone and still opens on click, see [Links](appearance.md) | `false` |
 | `<token>Color` | any color, see below | theme |
 | `diffStyle` | `card` (rounded box, tinted lines), `full` (no box, lines tinted across the width), `marks` (no tint, colored `+` and `−` marks), `bar` (no tint, a colored `▌` before each changed line) | `card` |
 | `shellEdits` | `list` (one line per file a shell command changed, `Updated <path> +N −M`, then up to 3 more changed paths), `diffs` (a diff card per file) | `list` |
